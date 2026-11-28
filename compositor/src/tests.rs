@@ -344,9 +344,8 @@ fn placing_a_frame_before_any_output_parks_it() {
     fix.ewm().set_emacs_pid(std::process::id());
     let mut client = fix.new_client().unwrap();
     fix.roundtrip(&mut client);
-    let (_toplevel, id) = fix.open_toplevel_with_id(&mut client, "frame", Size::from((400, 300)));
     fix.enable_event_capture();
-    fix.place_frame(id, placement(HEAD_A));
+    let (_toplevel, id) = fix.open_frame(&mut client, placement(HEAD_A), Size::from((400, 300)));
     assert!(fix.ewm_ref().layout.is_homeless(id));
     assert!(
         fix.drain_events()
@@ -355,6 +354,30 @@ fn placing_a_frame_before_any_output_parks_it() {
     );
     fix.add_output(HEAD_A, 1600, 900);
     assert_eq!(fix.ewm_ref().layout.frame_output(id), Some(HEAD_A));
+}
+
+/// A frame not drawn yet shows no windows, Lisp declares them at its default size.
+#[test]
+fn a_frame_not_drawn_shows_no_windows() {
+    let mut fix = testing::Fixture::new().unwrap();
+    fix.ewm().set_emacs_pid(std::process::id());
+    fix.add_output(HEAD_A, 1600, 900);
+    let mut client = fix.new_client().unwrap();
+    fix.roundtrip(&mut client);
+    let toplevel = fix.open_toplevel_unmapped(&mut client, "frame", None);
+    let id = fix.find_surface_id(&client, &toplevel.surface).unwrap();
+    fix.place_frame(id, placement(HEAD_A));
+    let windows = |fix: &mut testing::Fixture| {
+        fix.tile(
+            HEAD_A,
+            vec![testing::frame_with_entry(id, testing::nz(7), 0)],
+        );
+        fix.ewm_ref().layout.entry_locations().count()
+    };
+    assert_eq!(windows(&mut fix), 0);
+    fix.roundtrip(&mut client);
+    fix.map_toplevel(&mut client, &toplevel, Size::from((400, 300)));
+    assert_eq!(windows(&mut fix), 1);
 }
 
 #[test]

@@ -393,8 +393,8 @@ slot of their strip:
   schedules one catch-up paint.
 - The compositor emits `Event::FrameShown` / `Event::FrameHidden` on every
   strip-active transition (`activate_frame`, `apply_layout`,
-  `remove_emacs_frame`, gesture-swipe-end, and new toplevel
-  insertion).  Each call site snapshots the active id before the
+  `remove_emacs_frame`, gesture-swipe-end, and a frame's first
+  buffer).  Each call site snapshots the active id before the
   mutation and compares after, so the compositor doesn't carry any
   "previously shown" state.
 - Lisp handlers look up the frame by surface id, get its GtkWindow pointer

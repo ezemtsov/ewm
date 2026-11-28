@@ -84,9 +84,9 @@ impl Harness {
             }
             _ => None,
         };
-        let (_, sid) = self.open(arrival.kind, arrival.hints, parent.as_ref())?;
+        let (toplevel, sid) = self.open(arrival.kind, arrival.hints, parent.as_ref())?;
         if let Some(i) = arrival.place {
-            self.place(sid, arrival.kind, i)?;
+            self.place(&toplevel, sid, arrival.kind, i)?;
         }
         Ok(())
     }
@@ -107,6 +107,7 @@ impl Harness {
             _ => &mut self.listener,
         };
         let toplevel = match (hints, parent) {
+            _ if kind == Kind::Emacs => self.fix.open_toplevel_unmapped(client, "frame", None),
             (Hints::Parent, Some((parent, _))) => {
                 self.fix
                     .open_toplevel_with_parent(client, "child", parent, size())
@@ -147,12 +148,8 @@ impl Harness {
             "nothing shows before placement"
         );
 
-        if kind == Kind::Emacs {
-            prop_assert!(
-                mapped.is_empty(),
-                "an Emacs frame is placed by lisp, never via Mapped"
-            );
-        } else {
+        // A frame draws once placed, `place` checks that it never maps as an app does.
+        if kind != Kind::Emacs {
             let floats = kind == Kind::Portal || hints != Hints::Plain;
             prop_assert_eq!(mapped, vec![floats]);
         }
@@ -160,16 +157,20 @@ impl Harness {
     }
 
     /// Only an Emacs toplevel becomes a frame, where asked, and a second ask changes nothing.
-    fn place(&mut self, sid: u64, kind: Kind, i: usize) -> Result<(), TestCaseError> {
+    fn place(
+        &mut self,
+        toplevel: &Toplevel,
+        sid: u64,
+        kind: Kind,
+        i: usize,
+    ) -> Result<(), TestCaseError> {
         self.fix.place_frame(sid, placement(OUTPUTS[i]));
         let is_emacs = kind == Kind::Emacs;
         let placed = self.fix.ewm_ref().layout.has_frame(sid);
         prop_assert_eq!(placed, is_emacs);
-        let events = self.fix.drain_events();
-        prop_assert_eq!(
-            shown_or_hidden(&events, sid),
-            is_emacs,
-            "placement announces the frame"
+        prop_assert!(
+            !shown_or_hidden(&self.fix.drain_events(), sid),
+            "nothing shows before the first buffer"
         );
         if is_emacs {
             prop_assert_eq!(
@@ -182,6 +183,17 @@ impl Harness {
                 Some(OUTPUTS[i])
             );
             prop_assert!(!shown_or_hidden(&self.fix.drain_events(), sid));
+            // Placement configured it, its first buffer announces it and maps no app window.
+            self.fix.roundtrip(&mut self.listener);
+            self.fix.map_toplevel(&mut self.listener, toplevel, size());
+            let events = self.fix.drain_events();
+            prop_assert!(shown_or_hidden(&events, sid));
+            prop_assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event, Event::Mapped { id, .. } if *id == sid)),
+                "an Emacs frame is placed by lisp, never via Mapped"
+            );
         }
         self.fix.ewm_ref().verify_invariants();
         Ok(())

@@ -34,7 +34,7 @@ window switching is handled by `ewm--handle-focus' from those events."
   "Override skipping `x-focus-frame' so xdg_activation can't echo back."
   (select-frame frame norecord)
   (when ewm--module-mode
-    ;; Queue focus for an in-flight frame until its surface arrives.
+    ;; Queue focus for an in-flight frame until it has drawn.
     (if-let* ((focus-id (ewm-layout--ensure-frame-focus-id frame)))
         (ewm-focus-target-module focus-id)
       (set-frame-parameter frame 'ewm-focus-on-create t)))

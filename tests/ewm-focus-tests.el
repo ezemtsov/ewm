@@ -571,19 +571,23 @@ whatever same-window rule would keep the buffer in its tile."
           (should (eq buf (window-buffer (selected-window)))))))))
 
 (ert-deftest ewm-focus/set-input-focus-queues-for-in-flight-frame ()
-  "Focusing a frame without a surface id queues via `ewm-focus-on-create'."
+  "Focusing a frame without a surface id waits in `ewm-focus-on-create' until it draws."
   (ewm-focus-tests--with-frame f
     (let ((ewm--module-mode t) sent)
       (cl-letf (((symbol-function 'ewm-focus-target-module)
-                 (lambda (id) (push id sent))))
+                 (lambda (id) (push id sent)))
+                ((symbol-function 'select-frame-set-input-focus)
+                 #'ewm--select-frame-set-input-focus))
         (set-frame-parameter f 'ewm-surface-id nil)
         (ewm--select-frame-set-input-focus f)
         (should (null sent))
         (should (frame-parameter f 'ewm-focus-on-create))
-        (set-frame-parameter f 'ewm-focus-on-create nil)
         (set-frame-parameter f 'ewm-surface-id ewm-focus-tests--frame-surface-id)
-        (ewm--select-frame-set-input-focus f)
+        (ewm--handle-event `(frame_shown (id . ,ewm-focus-tests--frame-surface-id)))
         (should (equal (list (ewm-layout--ensure-frame-focus-id f)) sent))
+        (should-not (frame-parameter f 'ewm-focus-on-create))
+        (ewm--select-frame-set-input-focus f)
+        (should (= (length sent) 2))
         (should-not (frame-parameter f 'ewm-focus-on-create))))))
 
 (ert-deftest ewm-focus/workspace-rename-waits-for-the-surface-id ()

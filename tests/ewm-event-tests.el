@@ -45,9 +45,8 @@
   "Every variant the module can hand out reaches one handler with its body."
   (let* (;; Layout notifications have no Lisp side yet, tiling ignores maximize.
          (unhandled '(layouts layout-switched maximize_request unmaximize_request))
-         (handlers (cons 'ewm--gtk-frame-updates
-                         (remq 'ewm--handle-event
-                               (apropos-internal "\\`ewm--handle-[a-z-]+\\'" #'fboundp))))
+         (handlers (remq 'ewm--handle-event
+                         (apropos-internal "\\`ewm--handle-[a-z-]+\\'" #'fboundp)))
          (kinds (mapcar (lambda (event) (car (ensure-list event))) ewm-test-every-event))
          calls)
     (should-not (cl-set-difference unhandled kinds))

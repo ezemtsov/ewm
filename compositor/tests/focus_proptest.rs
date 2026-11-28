@@ -363,12 +363,12 @@ fn apply_op(fix: &mut Fixture, frames: &mut Frames, op: Op) {
                 return;
             }
             let unfocused = fix.ewm_ref().focused_surface_id().is_none();
-            let toplevel = fix.open_toplevel(&mut frames.client, "frame", Size::from((400, 300)));
-            let sid = fix
-                .find_surface_id(&frames.client, &toplevel.surface)
-                .expect("the compositor assigns every toplevel a surface id");
+            let (toplevel, sid) = fix.open_frame(
+                &mut frames.client,
+                placement(output_name),
+                Size::from((400, 300)),
+            );
             frames.toplevels.insert(surface_id, (toplevel, sid));
-            fix.place_frame(sid, placement(output_name));
             assert_eq!(
                 fix.ewm_ref().layout.frame_output(sid),
                 Some(output_name),

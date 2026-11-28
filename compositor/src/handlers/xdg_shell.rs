@@ -25,7 +25,7 @@ use smithay::wayland::shell::xdg::{
 use smithay::wayland::xdg_foreign::{XdgForeignHandler, XdgForeignState};
 use tracing::{debug, info, warn};
 
-use crate::layout::{enter_output_for_window, leave_output_for_window};
+use crate::layout::enter_output_for_window;
 use crate::surface::SurfaceState;
 use crate::title::app_id_and_title;
 use crate::{Event, Ewm, FocusSource, Notify, State, client_identity, im, module};
@@ -293,8 +293,8 @@ fn unconstrain_with_padding(
 }
 
 impl Ewm {
-    /// Register a toplevel, its first commit configures and announces it. An Emacs frame stays
-    /// out of the layout, and so unseen, until Lisp places it from its frame parameters.
+    /// Register a toplevel, its first commit announces it. An Emacs frame stays out of the layout,
+    /// unseen and not configured, until Lisp places it from its frame parameters.
     fn handle_new_toplevel(&mut self, surface: ToplevelSurface) {
         let id = self.next_surface_id;
         self.next_surface_id += 1;
@@ -308,20 +308,23 @@ impl Ewm {
         }
 
         let record = SurfaceState::new(id, surface, is_emacs);
-        if let Some(output) = self.active_output() {
+        if !is_emacs && let Some(output) = self.active_output() {
             // Scale and enter before the first commit, bypassing SpaceElement::output_enter
-            // which would leave uncommitted surfaces.
+            // which would leave uncommitted surfaces. A frame enters where Lisp places it.
             enter_output_for_window(&record.window, output);
         }
         self.surfaces.insert(id, record);
     }
 
-    /// Configure toplevel `id` at its first commit and tell Lisp of it with the committed app id.
+    /// Tell Lisp of toplevel `id` at its first commit with the committed app id, configure an app.
     pub(crate) fn announce(&mut self, id: u64) {
         let Some(toplevel) = self.window(id).and_then(|window| window.toplevel()) else {
             return;
         };
-        self.configure_unplaced(id, toplevel);
+        // Only Lisp knows the output of an Emacs frame, placing it sends the first configure.
+        if !self.surfaces[&id].emacs {
+            self.configure_frame(id);
+        }
         let identity = client_identity(toplevel.wl_surface());
         let pid = identity.as_ref().map_or(0, |i| i.credentials.pid);
         let app = app_id_and_title(toplevel.wl_surface())
@@ -335,30 +338,6 @@ impl Ewm {
         surface.announced = true;
         info!("New toplevel {id} ({app})");
         self.queue_event(Event::New { id, app, pid });
-    }
-
-    /// Configure the unplaced toplevel `id` to the active output, the whole of it when fullscreen
-    /// is asked. A tile, the common frame, gets its final size from this first configure.
-    pub(crate) fn configure_unplaced(&self, id: u64, toplevel: &ToplevelSurface) {
-        let output = self.active_output();
-        let working_area = output.map(|output| self.get_working_area(output).size);
-        let fullscreen = self.pending_fullscreen(id);
-        toplevel.with_pending_state(|state| {
-            state.bounds = working_area;
-            state.size = if fullscreen {
-                output.map(|output| crate::utils::output_size(output).to_i32_round())
-            } else {
-                working_area
-            };
-            if fullscreen {
-                state.states.set(XdgToplevelState::Fullscreen);
-                state.states.unset(XdgToplevelState::Maximized);
-            } else {
-                state.states.unset(XdgToplevelState::Fullscreen);
-                state.states.set(XdgToplevelState::Maximized);
-            }
-        });
-        toplevel.send_pending_configure();
     }
 
     /// Put Emacs frame `id` where `placement` says, once. Lisp asks when the frame's surface
@@ -377,31 +356,17 @@ impl Ewm {
             .or_else(|| self.active_output())
             .cloned()
         else {
-            // No output yet, the frame parks hidden and the first output to map adopts it.
+            // No output yet, the frame parks at its own size and the first output to map adopts it.
             let home = placement.home.clone().unwrap_or_default();
             self.layout.park_frame(id, placement.placement(), home);
-            self.queue_event(Event::FrameHidden { id });
+            self.configure_frame(id);
             info!("Parked Emacs frame {id} until an output maps");
             return;
         };
         self.layout
             .add_frame(id, &output, placement.placement(), placement.home.clone());
         self.configure_frame(id);
-        // Creation entered the active output for scale, a frame landing elsewhere leaves it.
-        for other in self.layout.outputs().filter(|other| **other != output) {
-            leave_output_for_window(&surface.window, other);
-        }
         self.reconcile_output_entries(&output);
-        // A new frame joins its strip inactive. Lisp freezes a hidden one, the overview shows
-        // every frame.
-        let is_active = self.layout.active_frame_id(&output) == Some(id);
-        self.queue_event(
-            if placement.floating || is_active || self.overview.is_active() {
-                Event::FrameShown { id }
-            } else {
-                Event::FrameHidden { id }
-            },
-        );
         // The first Emacs frame takes the keyboard at placement.
         if self.focused_frame_id() == Some(id)
             && let Some(focus_id) = self.layout.focus_id_of_frame(id)

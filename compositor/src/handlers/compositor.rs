@@ -158,14 +158,19 @@ impl CompositorHandler for State {
             // Title before Mapped, so placement rules see a title set on the mapping commit.
             self.ewm.check_surface_info_changes(surface);
 
-            // An app window's first buffer: fade it in and let Lisp place it.
+            // The first buffer: a frame tells Lisp, an app window fades in and Lisp places it.
             let newly_mapped = crate::utils::is_mapped(&root_surface)
                 && self
                     .ewm
                     .surfaces
                     .get_mut(&id)
-                    .is_some_and(|surface| surface.mark_mapped() && !surface.emacs);
-            if newly_mapped {
+                    .is_some_and(|surface| surface.mark_mapped());
+            if newly_mapped && self.ewm.surfaces[&id].emacs {
+                // A new frame joins its strip inactive, the overview shows every placed frame.
+                let shown = (self.ewm.layout.frame_location(id))
+                    .is_some_and(|location| self.ewm.overview.is_active() || location.shown());
+                self.ewm.frame_shown(id, shown);
+            } else if newly_mapped {
                 self.ewm.start_open_fade(id);
 
                 // Placement is final at map: min/max hints are known, so decide once.

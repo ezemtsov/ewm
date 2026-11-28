@@ -178,10 +178,10 @@ pub enum Event {
     /// Frames slid off their outputs or came back.
     #[serde(rename = "hide")]
     Hide { hidden: bool },
-    /// Emacs frame became the active one in its strip.
+    /// Emacs frame came on screen, first told at its first buffer.
     #[serde(rename = "frame_shown")]
     FrameShown { id: u64 },
-    /// Emacs frame left the active strip slot.
+    /// Emacs frame went off screen.
     #[serde(rename = "frame_hidden")]
     FrameHidden { id: u64 },
 }
