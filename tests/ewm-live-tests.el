@@ -18,6 +18,7 @@
 (declare-function ewm-frame-move-to-next-output "ewm-commands")
 (declare-function ewm-toggle-fullscreen "ewm-commands")
 (declare-function ewm-output-active-frame "ewm-frame" (output))
+(declare-function ewm--create-frame-for-output "ewm-frame" (output-name &optional after-frame extra-params))
 (declare-function ewm--current-frame "ewm-frame")
 (declare-function ewm--frame-output "ewm-frame" (frame))
 (declare-function ewm--window-body-logical-rect "ewm-layout" (window &optional scale))
@@ -28,6 +29,8 @@
 (declare-function ewm-get-active-outputs "ewm-core")
 (declare-function ewm-get-strip-frame-ids "ewm-core" (name))
 (declare-function ewm-launch-xdg-command "ewm-commands" (name))
+(declare-function frameset-save "frameset")
+(declare-function frameset-restore "frameset")
 (declare-function ewm-list-xdg-apps "ewm-core")
 (defvar ewm--output-info)
 (defvar ewm-launch-hint)
@@ -374,7 +377,10 @@ It echoes nothing, hides its cursor and paints four cells white near its top rig
   "Frames pair with their surfaces in order, deleted, hidden and reshown ones too."
   (let* ((output (ewm-live-tests--focus))
          (gone (make-frame))
-         (hidden (progn (delete-frame gone t) (make-frame '((visibility . nil)))))
+         (shown (progn (delete-frame gone t) (make-frame '((visibility . nil)))))
+         ;; Shown and deleted at once, pgtk has made its toplevel all the same.
+         (hidden (progn (make-frame-visible shown) (delete-frame shown t)
+                        (make-frame '((visibility . nil)))))
          (a (make-frame))
          (b (make-frame))
          (id (lambda (frame) (frame-parameter frame 'ewm-surface-id)))
@@ -568,20 +574,112 @@ It echoes nothing, hides its cursor and paints four cells white near its top rig
   (when-let* ((window (get-buffer-window "float.txt" t)))
     (ewm--frame-position (window-frame window))))
 
-(defun ewm-live-tests-session-setup (name)
-  "Name the frame NAME, show a file and a title buffer beside the app, float a file."
+(defun ewm-live-tests--seed ()
+  "A seed no run has had, `random' takes it to replay the run."
+  (random t)
+  (format "%x" (random #x10000000)))
+
+(defun ewm-live-tests--random-layout (frame seed required)
+  "Split FRAME at random from SEED, show each of REQUIRED once and files in the rest."
+  (random seed)
+  (delete-other-windows (frame-first-window frame))
+  (dotimes (_ (+ 2 (random 4)))
+    (let* ((horizontal (zerop (random 2)))
+           (fits (seq-filter (lambda (window)
+                               (>= (window-total-size window horizontal)
+                                   (* 2 (window-min-size window horizontal))))
+                             (window-list frame 'no-mini))))
+      (when fits
+        (let* ((window (seq-random-elt fits))
+               (least (window-min-size window horizontal))
+               (spare (- (window-total-size window horizontal) (* 2 least))))
+          (split-window window (+ least (random (1+ spare))) (if horizontal 'right 'below))))))
+  (let ((files (mapcar (lambda (i) (ewm-live-tests--file (format "layout-%d.txt" i) "layout"))
+                       (number-sequence 0 3))))
+    (dolist (window (seq-sort-by (lambda (_) (random)) #'< (window-list frame 'no-mini)))
+      (set-window-buffer window (or (pop required) (seq-random-elt files))))))
+
+(defun ewm-live-tests--leaf (buffer)
+  "The name BUFFER keeps over a restart, an app and the title buffer rename themselves."
+  (cond ((buffer-local-value 'ewm-surface-app buffer))
+        ((string-prefix-p "*ewm-live-tests-title*" (buffer-name buffer)) "title")
+        (t (buffer-name buffer))))
+
+(defun ewm-live-tests--layout (frame)
+  "The splits of FRAME as (row|column CHILD...), a leaf (NAME WIDTH HEIGHT) in pixels."
+  (named-let walk ((tree (car (window-tree frame))))
+    (if (windowp tree)
+        (list (ewm-live-tests--leaf (window-buffer tree))
+              (window-pixel-width tree) (window-pixel-height tree))
+      (cons (if (car tree) 'column 'row) (mapcar #'walk (cddr tree))))))
+
+(defun ewm-live-tests--laid-out (frame layout &optional seconds)
+  "Wait until FRAME shows LAYOUT to the pixel, nil or what it shows instead."
+  (let (shown)
+    (unless (ewm-live-tests--wait
+             (lambda () (equal layout (setq shown (ewm-live-tests--layout frame))))
+             seconds)
+      (format "saved %S, shown %S" layout shown))))
+
+(defun ewm-live-tests-layouts (&optional seeds)
+  "Frames split at random come back from their frameset split alike.
+Once per seed in SEEDS, which also picks the output."
+  (let ((app (window-buffer (ewm-live-tests--foot-window)))
+        (seeds (or seeds (cl-loop repeat 20 collect (ewm-live-tests--seed))))
+        (away 0))
+    (dolist (seed seeds)
+      (let* ((home (ewm-live-tests--focus))
+             (output (progn (random seed) (car (seq-random-elt ewm--output-info))))
+             (tile (ewm-output-active-frame output))
+             ;; A frame for the other output is sized there, not where the focus is.
+             (frame (if (equal output home)
+                        (ewm-frame-new)
+                      (cl-incf away)
+                      (ewm--create-frame-for-output output)))
+             ;; Splits made before the tile size arrives would be measured mid resize.
+             (sized (ewm-live-tests--wait
+                     (lambda ()
+                       (and (frame-parameter frame 'ewm-surface-id)
+                            (equal (ewm--frame-output frame) output)
+                            (= (frame-pixel-width frame) (frame-pixel-width tile))
+                            (= (frame-pixel-height frame) (frame-pixel-height tile))))
+                     10))
+             (layout (progn (ewm-live-tests--random-layout frame seed (list app))
+                            (ewm-live-tests--layout frame)))
+             ;; As the desktop file holds it.
+             (text (prin1-to-string (frameset-save (list frame))))
+             (known (progn (delete-frame frame) (frame-list)))
+             (back (progn (frameset-restore (read text) :force-display t)
+                          (car (seq-difference (frame-list) known))))
+             (differs (cond ((not sized) "the new frame never took the size of its tile")
+                            ((not back) "no frame came back")
+                            (t (ewm-live-tests--laid-out back layout 10)))))
+        (when back (delete-frame back))
+        (when differs
+          (ewm-live-tests--check "layouts" nil
+                                 (format "seed %s on %s: %s" seed output differs)))))
+    ;; The app shows where the next check looks for it.
+    (set-window-buffer (frame-selected-window ewm-live-tests--frame) app)
+    (ewm-live-tests--check "layouts" t
+                           (format "%d frames split alike, %d of them on the other output, seeds %s"
+                                   (length seeds) away (string-join seeds " ")))))
+
+(defun ewm-live-tests--layout-file (name)
+  (expand-file-name (concat name ".layout") ewm-live-tests-dir))
+
+(defun ewm-live-tests-session-setup (name &optional seed)
+  "Name the frame NAME, split it from SEED over file, title and app, float a file."
   (let ((frame ewm-live-tests--frame)
+        (seed (or seed (ewm-live-tests--seed)))
         (notes (ewm-live-tests--file "notes.txt" name))
         (floated (ewm-live-tests--file "float.txt" name))
-        (app (window-buffer (ewm-live-tests--foot-window))))
+        (app (window-buffer (ewm-live-tests--foot-window)))
+        (title (or (car (match-buffers '(major-mode . ewm-live-tests-title-mode)))
+                   (ewm-live-tests--restore-title nil "*ewm-live-tests-title*" nil))))
     (ewm-live-tests--focus)
-    (with-selected-frame frame
-      (delete-other-windows)
-      (set-window-buffer (selected-window) notes)
-      (set-window-buffer (split-window-right) app)
-      (set-window-buffer (split-window-below)
-                         (or (car (match-buffers '(major-mode . ewm-live-tests-title-mode)))
-                             (ewm-live-tests--restore-title nil "*ewm-live-tests-title*" nil))))
+    (ewm-live-tests--random-layout frame seed (list notes app title))
+    (with-temp-file (ewm-live-tests--layout-file name)
+      (prin1 (cons seed (ewm-live-tests--layout frame)) (current-buffer)))
     (ewm-workspace-rename name frame)
     (unless (ewm-live-tests--float-at)
       (ewm--float-buffer floated '(300 . 200) '(120 . 90)))
@@ -591,14 +689,15 @@ It echoes nothing, hides its cursor and paints four cells white near its top rig
                               (and (eq (ewm-live-tests--frame-named name) frame)
                                    (eq (window-frame (get-buffer-window app t)) frame)
                                    (equal (ewm-live-tests--float-at) '(120 . 90)))))
-                           (format "%s shows file, title and app, float.txt floats" name))))
+                           (format "%s shows file, title and app split from seed %s, float.txt floats"
+                                   name seed))))
 
 (defvar ewm-live-tests--saved nil "Frame states of the desktop this session read.")
 (add-hook 'desktop-after-read-hook
           (lambda () (setq ewm-live-tests--saved (frameset-states desktop-saved-frameset))))
 
 (defun ewm-live-tests-session-restored (name)
-  "After the restart frame NAME shows file and app, title and float are back, nothing waits."
+  "After the restart frame NAME is split as saved, title and float are back, nothing waits."
   (let* ((frame (ewm-live-tests--wait (lambda () (ewm-live-tests--frame-named name)) 60))
          (windows (lambda () (and frame (window-list frame 'no-mini))))
          (app (ewm-live-tests--wait
@@ -615,14 +714,20 @@ It echoes nothing, hides its cursor and paints four cells white near its top rig
                                   (not (alist-get 'ewm-floating (car state)))))
                            ewm-live-tests--saved))
          (tiles (ewm-live-tests--wait
-                 (lambda () (= saved (length (ewm-get-strip-frame-ids output)))) 30)))
+                 (lambda () (= saved (length (ewm-get-strip-frame-ids output)))) 30))
+         (layout (with-temp-buffer
+                   (insert-file-contents (ewm-live-tests--layout-file name))
+                   (read (current-buffer))))
+         (differs (if frame (ewm-live-tests--laid-out frame (cdr layout) 30) "no frame")))
     (setq ewm-live-tests--session t ewm-live-tests--frame frame
           ewm-live-tests--foot (get-process "foot"))
     (ewm-live-tests--check "session restored"
-                           (and app settled tiles (member "notes.txt" shown) (equal at '(120 . 90))
+                           (and app settled tiles (not differs) (equal at '(120 . 90))
                                 (match-buffers '(major-mode . ewm-live-tests-title-mode)))
-                           (format "%s shows %s, float.txt at %s, %d tiles on %s"
-                                   name (string-join shown ", ") at saved output))))
+                           (format "%s shows %s split from seed %s%s, float.txt at %s, %d tiles on %s"
+                                   name (string-join shown ", ") (car layout)
+                                   (if differs (concat " but " differs) "")
+                                   at saved output))))
 
 (defun ewm-live-tests-teardown ()
   "Close the apps and the frame, and the desktop a session check saved."

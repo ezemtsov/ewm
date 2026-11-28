@@ -183,6 +183,9 @@ let
               machine.send_chars("alice\n")
               check('(ewm-live-tests-unlocked "alice")')
 
+          with subtest("frames split at random on either output come back from their frameset split alike"):
+              check("(ewm-live-tests-layouts)")
+
           with subtest("ewm-restart brings the desktop back in place"):
               check('(ewm-live-tests-session-setup "live")')
               exit_session(eval_cmd("(ewm-restart)"))
