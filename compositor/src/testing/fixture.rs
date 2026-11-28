@@ -198,6 +198,23 @@ impl Fixture {
         toplevel
     }
 
+    /// Open an Emacs frame as Emacs does: placed at its announce, painted once configured.
+    pub fn open_frame(
+        &mut self,
+        client: &mut TestClient,
+        placement: crate::module::FramePlacement,
+        size: Size<i32, Logical>,
+    ) -> (crate::testing::Toplevel, u64) {
+        let toplevel = self.open_toplevel_unmapped(client, "frame", None);
+        let id = self
+            .find_surface_id(client, &toplevel.surface)
+            .expect("toplevel gets an id");
+        self.place_frame(id, placement);
+        self.roundtrip(client);
+        self.map_toplevel(client, &toplevel, size);
+        (toplevel, id)
+    }
+
     /// Open a toplevel and return its surface id.
     pub fn open_toplevel_id(
         &mut self,

@@ -303,6 +303,13 @@ impl Ewm {
             .map(|(&id, surface)| (id, &surface.window))
     }
 
+    /// Whether `id` is a toplevel that has committed no buffer yet.
+    pub(crate) fn undrawn(&self, id: u64) -> bool {
+        self.surfaces
+            .get(&id)
+            .is_some_and(|surface| !surface.mapped)
+    }
+
     /// Surfaces whose activation waits for a window to show them.
     pub fn pending_activations(&self) -> impl Iterator<Item = u64> {
         self.surfaces

@@ -725,19 +725,19 @@ proptest! {
                     let holder = fixture.ewm_ref().layout.frame_output(last).map(str::to_owned);
                     if let (None, Some(holder)) = (&displays[i].connector, holder) {
                         let size = Size::from((400, 300));
-                        let id = fixture.open_toplevel_id(&mut client, "frame", size);
                         let before = fixture
                             .ewm_ref()
                             .layout
                             .strip(&fixture.output(&holder))
                             .and_then(|strip| strip.frame_ids().skip_while(|f| *f != last).nth(1));
-                        fixture.place_frame(
-                            id,
+                        let (_, id) = fixture.open_frame(
+                            &mut client,
                             FramePlacement {
                                 before,
                                 home: Some(displays[i].home.clone()),
                                 ..placement(&holder)
                             },
+                            size,
                         );
                         displays[i].frames.push(id);
                     }

@@ -346,8 +346,8 @@ A section the compositor rejects is reported and stays at its default."
       ('bell (ewm--handle-bell body))
       ('idle_state_changed (ewm--handle-idle-state-changed body))
       ('environment (ewm--handle-environment body))
-      ('frame_shown (ewm--gtk-frame-updates body #'ewm-gtk-thaw-frame-updates))
-      ('frame_hidden (ewm--gtk-frame-updates body #'ewm-gtk-freeze-frame-updates))
+      ('frame_shown (ewm--handle-frame-visibility body #'ewm-gtk-thaw-frame-updates))
+      ('frame_hidden (ewm--handle-frame-visibility body #'ewm-gtk-freeze-frame-updates))
       ('overview (ewm--handle-overview body))
       ('hide (ewm--handle-hide body)))))
 
@@ -365,9 +365,6 @@ one then deletes the reshown frame."
       ;; without this the first commit is transparent until something else
       ;; triggers a redisplay (bug#53232).
       (with-selected-frame frame (redisplay t))
-      (when (frame-parameter frame 'ewm-focus-on-create)
-        (set-frame-parameter frame 'ewm-focus-on-create nil)
-        (select-frame-set-input-focus frame))
       (ewm-layout--refresh)
       frame)))
 
@@ -703,18 +700,23 @@ Push the text onto the kill ring."
   "Send TEXT to Wayland clipboard via compositor."
   (ewm-set-selection-module text))
 
-;;; Strip-visibility freeze/thaw
+;;; Frames on and off screen
 ;;
-;; The compositor emits frame_shown/frame_hidden when an emacs frame's
-;; strip-active status changes.  We forward to GTK's update-freeze so
-;; pgtk's per-tick Cairo paint skips hidden frames.
+;; The compositor emits frame_shown/frame_hidden when an Emacs frame goes
+;; on or off screen, first when it has drawn. GTK's update-freeze lets
+;; pgtk's per-tick Cairo paint skip a hidden frame.
 
-(defun ewm--gtk-frame-updates (event fn)
-  "Call FN with the GTK window id of EVENT's frame, when GTK-backed."
-  (when-let* (((ewm--gtk-backed-p))
-              (frame (ewm--frame-by-surface-id (alist-get 'id event)))
-              (wid (frame-parameter frame 'window-id)))
-    (ignore-errors (funcall fn wid))))
+(defun ewm--handle-frame-visibility (event fn)
+  "Freeze or thaw EVENT's frame with FN, lay it out, focus one that waits."
+  (when-let* ((frame (ewm--frame-by-surface-id (alist-get 'id event))))
+    (when-let* (((ewm--gtk-backed-p))
+                (wid (frame-parameter frame 'window-id)))
+      (ignore-errors (funcall fn wid)))
+    ;; The next redisplay declares its windows, once for every frame of this batch.
+    (set-frame-window-state-change frame t)
+    (when (frame-parameter frame 'ewm-focus-on-create)
+      (set-frame-parameter frame 'ewm-focus-on-create nil)
+      (select-frame-set-input-focus frame))))
 
 ;;; Session
 

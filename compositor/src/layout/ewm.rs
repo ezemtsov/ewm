@@ -34,7 +34,7 @@ pub(crate) fn enter_output_for_window(window: &Window, output: &Output) {
     }
 }
 
-pub(crate) fn leave_output_for_window(window: &Window, output: &Output) {
+fn leave_output_for_window(window: &Window, output: &Output) {
     if let Some(surface) = window.wl_surface() {
         output.leave(&surface);
     }
@@ -513,7 +513,6 @@ impl Ewm {
             return;
         };
         let changed = mem::replace(&mut surface.pending_fullscreen, on) != on;
-        let emacs = surface.emacs;
         if on {
             // One fullscreen per strip frame, the newest request wins, repeated or not.
             for rival in self
@@ -527,15 +526,13 @@ impl Ewm {
             return;
         }
         self.refresh_primary_assignments();
-        if emacs && self.layout.has_frame(id) {
-            self.configure_frame(id);
-        } else if self
+        if self
             .layout_entry_for_surface(id, LayoutEntry::primary)
             .is_none()
             && let Some(toplevel) = self.window(id).and_then(|window| window.toplevel())
             && toplevel.is_initial_configure_sent()
         {
-            self.configure_unplaced(id, toplevel);
+            self.configure_frame(id);
         }
     }
 
@@ -572,10 +569,22 @@ impl Ewm {
             .layout
             .shown_floats(|monitor| monitor.strip.active_frame_id());
         for &id in before.difference(&after) {
-            self.queue_event(Event::FrameHidden { id });
+            self.frame_shown(id, false);
         }
         for &id in after.difference(before) {
-            self.queue_event(Event::FrameShown { id });
+            self.frame_shown(id, true);
+        }
+    }
+
+    /// Tell Lisp whether Emacs frame `id` is on screen. One not drawn yet hears at its first
+    /// buffer, frozen sooner it would never draw and focused sooner its tile would slide in empty.
+    pub(crate) fn frame_shown(&mut self, id: u64, shown: bool) {
+        if !self.undrawn(id) {
+            self.queue_event(if shown {
+                Event::FrameShown { id }
+            } else {
+                Event::FrameHidden { id }
+            });
         }
     }
 
@@ -718,7 +727,7 @@ impl Ewm {
                 Vec::new()
             };
             for id in hidden {
-                self.queue_event(Event::FrameHidden { id });
+                self.frame_shown(id, false);
             }
             self.reconcile_active_for_output(src, moved.src_prev_active);
         }
@@ -727,7 +736,7 @@ impl Ewm {
             if moved.src.is_none() && self.overview.is_active() {
                 let active = self.layout.active_frame_id(dst);
                 for id in moved.ids.iter().copied().filter(|id| Some(*id) != active) {
-                    self.queue_event(Event::FrameShown { id });
+                    self.frame_shown(id, true);
                 }
             }
             self.reconcile_active_for_output(dst, moved.dst_prev_active);
@@ -769,8 +778,14 @@ impl Ewm {
     /// Replace every frame's contents from Emacs's layout. Nothing moves: frames
     /// keep their output and slot, and a frame the layout leaves out stays empty
     /// until its destroy arrives.
-    pub fn apply_layout(&mut self, frames: Vec<strip::Frame>) {
+    pub fn apply_layout(&mut self, mut frames: Vec<strip::Frame>) {
         let before = (self.focused_surface_id(), self.focused_entry_id());
+        // A frame not drawn yet still has its default size, its windows would resize an app.
+        for frame in &mut frames {
+            if self.undrawn(frame.surface_id) {
+                frame.clear_contents();
+            }
+        }
         let outputs: Vec<Output> = self.layout.outputs().cloned().collect();
 
         self.layout.merge_frames(frames);
@@ -838,30 +853,30 @@ impl Ewm {
         self.with_floating_resize(id, |space| space.resize_frame_by(id, Size::from((dw, dh))))
     }
 
-    /// Configure the toplevel of frame `id` to its place: a tile fills the working area, a float
-    /// keeps its own size and a frame asked fullscreen covers the output.
+    /// Configure toplevel `id` to its place: a tile fills the working area, a float keeps its own
+    /// size and one asked fullscreen covers the output. An app is sized for the active output.
     pub(crate) fn configure_frame(&self, id: u64) {
         let Some(toplevel) = self.window(id).and_then(|window| window.toplevel()) else {
             return;
         };
-        let Some(location) = self.layout.frame_location(id) else {
-            return;
-        };
-        let output = location.monitor.output();
-        let working_area = self.get_working_area(output).size;
-        let fullscreen = self.pending_fullscreen(id);
-        let float = self
+        let output = self
             .layout
-            .floating(output)
+            .frame_location(id)
+            .map(|location| location.monitor.output())
+            .or_else(|| self.active_output());
+        let working_area = output.map(|output| self.get_working_area(output).size);
+        let fullscreen = self.pending_fullscreen(id);
+        let float = output
+            .and_then(|output| self.layout.floating(output))
             .and_then(|space| space.frame_with_data(id))
             .map(|(_, data)| data.size().to_i32_round());
         toplevel.with_pending_state(|state| {
-            state.bounds = Some(working_area);
-            state.size = Some(if fullscreen {
-                crate::utils::output_size(output).to_i32_round()
+            state.bounds = working_area;
+            state.size = if fullscreen {
+                output.map(|output| crate::utils::output_size(output).to_i32_round())
             } else {
-                float.unwrap_or(working_area)
-            });
+                float.or(working_area)
+            };
             if fullscreen {
                 state.states.set(XdgToplevelState::Fullscreen);
                 state.states.unset(XdgToplevelState::Maximized);
@@ -1099,11 +1114,11 @@ impl Ewm {
             // Skip if the frame was destroyed -- the lisp side already handled it.
             // The overview keeps every frame visible.
             if !self.overview.is_active() && strip.index_of(id).is_some() {
-                self.queue_event(Event::FrameHidden { id });
+                self.frame_shown(id, false);
             }
         }
         if let Some(id) = new_active_id {
-            self.queue_event(Event::FrameShown { id });
+            self.frame_shown(id, true);
         }
         // Fullscreen floats go off and on screen with their frame.
         let before = self.layout.shown_floats(|monitor| {
@@ -1381,11 +1396,7 @@ impl Ewm {
     pub(crate) fn set_inactive_frames_shown(&mut self, shown: bool) {
         let ids: Vec<u64> = self.layout.inactive_frame_ids().collect();
         for id in ids {
-            self.queue_event(if shown {
-                Event::FrameShown { id }
-            } else {
-                Event::FrameHidden { id }
-            });
+            self.frame_shown(id, shown);
         }
     }
 

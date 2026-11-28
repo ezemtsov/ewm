@@ -27,14 +27,7 @@ impl Ewm {
         }
 
         // Pre-map titles feed placement rules, so they are never debounced.
-        if first_title
-            || app_changed
-            || self
-                .surfaces
-                .get(&id)
-                .is_some_and(|surface| !surface.mapped)
-            || self.focused_surface_id() == Some(id)
-        {
+        if first_title || app_changed || self.undrawn(id) || self.focused_surface_id() == Some(id) {
             self.discard_pending_title_event(id);
             self.queue_event(Event::Title { id, app, title });
             return;
