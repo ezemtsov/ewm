@@ -30,11 +30,15 @@ is not told to drop. A frame carries `ewm-output`, the connector it was made
 for, `ewm-home`, the display identity and connector it belongs to,
 `ewm-strip-position`, its slot in the strip, `ewm-workspace-name`, and a
 float `ewm-floating`, `ewm-position`, its surface origin on the output, and
-`ewm-size`, its surface size. `ewm-session--filter-placement` is the save filter of
+`ewm-size`, its surface size. `ewm-session--filter-frame` is the save filter of
 the placement parameters, it replaces each value with what the compositor
 reports at save, through `ewm-get-frame-output`, `ewm-get-frame-home`,
 `ewm-get-strip-frame-ids` and `ewm-get-frame-origin`. The workspace name
-needs no refresh, Lisp is its only source. The identities of one run are
+needs no refresh, Lisp is its only source. The same filter drops a
+`maximized` `fullscreen` and saves `width` and `height` as
+`(text-pixels . N)`. frameset would otherwise make the frame at the default
+size or in whole columns, and the window splits would come back rounded.
+The identities of one run are
 never saved: `ewm-surface-id`, `ewm-after`, `ewm-focus-on-create`,
 `auto-hide-function`, `ewm-floating-origin-frame-id`, and `display`, because
 frameset keeps the saved display under a daemon and a session on another

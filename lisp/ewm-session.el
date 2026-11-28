@@ -7,8 +7,8 @@
 
 ;; `desktop-save-mode' saves and restores an EWM session like any other.
 ;; The frame parameters are the layout: frameset saves the output, home,
-;; strip position and float geometry of every frame, refreshed from the
-;; compositor at save, and a restored frame is placed from them when its
+;; strip position, float geometry and pixel size of every frame, refreshed
+;; at save, and a restored frame is placed from them when its
 ;; surface arrives. A surface buffer is the launch record of its
 ;; application for desktop.el and bookmark.el alike. A relaunched
 ;; application maps into the window of its placeholder, found by the
@@ -31,32 +31,35 @@
 
 ;;; Frame parameters
 
-(defun ewm-session--filter-placement (current _filtered parameters saving)
-  "CURRENT as the compositor has it when SAVING, PARAMETERS name the frame.
+(defun ewm-session--filter-frame (current _filtered parameters saving)
+  "CURRENT as a restore needs it when SAVING, PARAMETERS name the frame.
 For a float, ewm-position and ewm-size are the frame parameters with the
 surface origin on its output and the surface size, not the body keys of a
 `display-buffer' action."
   (let* ((id (alist-get 'ewm-surface-id parameters))
-         (output (and saving id (ewm-get-frame-output id))))
+         (output (and saving id (ewm-get-frame-output id)))
+         (frame (ewm--frame-by-surface-id id)))
     (if (not output)
         current
-      (pcase (car current)
-        ('ewm-output (cons 'ewm-output output))
-        ('ewm-home (cons 'ewm-home (ewm-get-frame-home id)))
-        ('ewm-strip-position
-         (cons 'ewm-strip-position (seq-position (ewm-get-strip-frame-ids output) id)))
-        ('ewm-position (cons 'ewm-position (ewm--frame-position (ewm--frame-by-surface-id id))))
-        ('ewm-size
-         (let* ((frame (ewm--frame-by-surface-id id))
-                (scale (ewm--frame-scale frame)))
-           (cons 'ewm-size (cons (/ (frame-pixel-width frame) scale)
-                                 (/ (frame-pixel-height frame) scale)))))))))
+      (cons (car current)
+            (pcase (car current)
+              ('ewm-output output)
+              ('ewm-home (ewm-get-frame-home id))
+              ('ewm-strip-position (seq-position (ewm-get-strip-frame-ids output) id))
+              ('ewm-position (ewm--frame-position frame))
+              ('ewm-size (let ((scale (ewm--frame-scale frame)))
+                           (cons (/ (frame-pixel-width frame) scale)
+                                 (/ (frame-pixel-height frame) scale))))
+              ;; frameset makes a maximized frame at the default size, any other in whole columns.
+              ('fullscreen (unless (eq (cdr current) 'maximized) (cdr current)))
+              ('width (cons 'text-pixels (frame-text-width frame)))
+              ('height (cons 'text-pixels (frame-text-height frame))))))))
 
 (dolist (parameter '(ewm-surface-id ewm-after ewm-focus-on-create auto-hide-function
                      ewm-floating-origin-frame-id display))
   (add-to-list 'frameset-filter-alist (cons parameter :never)))
-(dolist (parameter '(ewm-output ewm-home ewm-strip-position ewm-position ewm-size))
-  (add-to-list 'frameset-filter-alist (cons parameter #'ewm-session--filter-placement)))
+(dolist (parameter '(ewm-output ewm-home ewm-strip-position ewm-position ewm-size fullscreen width height))
+  (add-to-list 'frameset-filter-alist (cons parameter #'ewm-session--filter-frame)))
 
 ;;; Startup
 
