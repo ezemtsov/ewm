@@ -290,6 +290,8 @@ A frame made by plain `make-frame' goes to the end of the focused strip."
                      (not (ewm--frame-in-flight-on-p output)))))
     (if (and alone (not force))
         (message "Cannot delete the only frame on output %s" output)
+      ;; A frame shown while parked has a surface coming, dead it still takes its turn.
+      (ewm--queue-shown-frames)
       (when (eq f (selected-frame))
         (when-let* ((id (frame-parameter f 'ewm-surface-id)))
           (ewm-prepare-frame-close-module id)))
@@ -309,8 +311,7 @@ A frame made by plain `make-frame' goes to the end of the focused strip."
 
 (defun ewm--fit-floating-frame (frame width height)
   "Size FRAME so its client window body is WIDTH×HEIGHT logical pixels.
-The surface size that asks for is kept in `ewm-size' for the placement, the
-frame itself may still hold the maximized size of its first configure."
+The surface size that asks for is kept in `ewm-size' for the placement."
   (let ((rect (ewm--window-body-pixel-rect (frame-selected-window frame)))
         (area (frame-monitor-workarea frame))
         (scale (ewm--frame-scale frame)))
