@@ -27,13 +27,13 @@ let
   source = {
     "31" = {
       version = "31.1";
-      rev = "c05c1af88802063fa6d02f80dd604141c157c6f7";
-      hash = "sha256-bFe/Y1GWb87WHobfA1F9CaMBCi2L/b/xXXX8iQG2dD4=";
+      rev = "cd15b4b6101c7bd765f6169dba8ff593208f28f6";
+      hash = "sha256-OVjrtoSsbsBsOPw73BxX9KLTNvdXZAVXRyrZkoj1aqk=";
     };
     "32" = {
       version = "32.0.50";
-      rev = "4722ef91783b673f544a7461e9864430f906656b";
-      hash = "sha256-5Fb3RB27yUhACrxrgiH4LLy2Mpe7RFgQesS8ti3PR28=";
+      rev = "5b2940417ac763ed15f300e761206370c5cfd3af";
+      hash = "sha256-l2aTobQmlZi3+hgdRSvFNfkCjq6dgY9VHTcXJ+K+yZY=";
     };
   }.${release};
 in
