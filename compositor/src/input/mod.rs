@@ -78,6 +78,7 @@ use smithay::input::touch::{
 };
 use smithay::output::Output;
 use smithay::reexports::input as libinput;
+use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Transform};
 use smithay::wayland::compositor::RegionAttributes;
@@ -653,13 +654,26 @@ impl State {
         }
     }
 
-    /// Replay the deferred keys in order, stopping at an unread Focus when `wait_for_focus`.
+    /// Whether a key for Emacs queues behind a Focus it has not read. A release waits only for its
+    /// own press or a modifier change, the client repeats a delivered press until its release.
+    fn defers_key(&self, keycode: u32, is_press: bool, modifier_only: bool) -> bool {
+        let queued = &self.ewm.deferred_keys;
+        if is_press {
+            !queued.is_empty() || (!modifier_only && module::focus_unread())
+        } else {
+            queued.iter().any(|key| key.keycode == keycode) || (modifier_only && !queued.is_empty())
+        }
+    }
+
+    /// Replay the deferred keys in order.
     fn send_deferred_keys(&mut self, wait_for_focus: bool) {
         let keyboard = self.ewm.keyboard.clone();
         let seat = self.ewm.seat.clone();
-        while !(wait_for_focus && module::focus_unread())
-            && let Some(key) = self.ewm.deferred_keys.pop_front()
-        {
+        while let Some(front) = self.ewm.deferred_keys.front() {
+            if wait_for_focus && front.state == KeyState::Pressed && module::focus_unread() {
+                break;
+            }
+            let key = self.ewm.deferred_keys.pop_front().unwrap();
             let serial = SERIAL_COUNTER.next_serial();
             keyboard.input_forward(self, key.keycode.into(), key.state, serial, key.time, false);
             if let Some(mods) = key.mods
@@ -684,6 +698,18 @@ impl State {
         if !self.ewm.deferred_keys.is_empty()
             && !target.is_some_and(|surface| self.ewm.is_emacs_frame_surface(surface))
         {
+            self.send_deferred_keys(false);
+        }
+    }
+
+    /// Send the deferred keys ahead of a pointer, touch or tablet event for `target` when it
+    /// belongs to their client, which must read the event after the keys typed before it.
+    fn send_deferred_keys_before(&mut self, target: Option<&WlSurface>) {
+        if self.ewm.deferred_keys.is_empty() {
+            return;
+        }
+        let keys_client = self.ewm.keyboard_focus.as_ref().and_then(|s| s.client());
+        if keys_client.is_some() && target.and_then(|s| s.client()) == keys_client {
             self.send_deferred_keys(false);
         }
     }
@@ -800,11 +826,7 @@ impl State {
             });
         match action {
             KeyAction::Forward => {
-                // Keys for Emacs queue behind a Focus it has not read.
-                if focus_on_emacs
-                    && (!self.ewm.deferred_keys.is_empty()
-                        || (!modifier_only && module::focus_unread()))
-                {
+                if focus_on_emacs && self.defers_key(keycode, is_press, modifier_only) {
                     let mods = mods_changed.then(|| keyboard.modifier_state());
                     self.ewm.deferred_keys.push_back(DeferredKey {
                         keycode,
@@ -1286,6 +1308,7 @@ impl State {
         }
         // Sync keyboard focus before forwarding
         self.sync_keyboard_focus();
+        self.send_deferred_keys_before(pointer.current_focus().as_ref());
 
         pointer.button(
             self,
@@ -1661,6 +1684,7 @@ impl State {
             }
         }
 
+        self.send_deferred_keys_before(pointer.current_focus().as_ref());
         pointer.axis(self, frame);
         pointer.frame(self);
     }
@@ -1713,6 +1737,7 @@ impl State {
             self.ewm.surface_under_point(pos)
         };
 
+        self.send_deferred_keys_before(focus.as_ref().map(|(surface, _)| surface));
         touch.down(
             self,
             focus,
@@ -1856,25 +1881,21 @@ impl State {
         self.update_tablet_tool::<B>(&event, true);
     }
 
-    /// Move the tool to the event position and deliver its axis values.
+    /// Move the tool, deliver its axis values and return the surface under it.
     fn update_tablet_tool<B: InputBackend<Device: 'static>>(
         &mut self,
         event: &(impl Event<B> + TabletToolEvent<B>),
         send_frame: bool,
-    ) {
-        let Some(tool) = self.ewm.seat.tablet_seat().get_tool(&event.tool()) else {
-            return;
-        };
-        let Some(pos) = self.compute_tablet_position(event) else {
-            return;
-        };
+    ) -> Option<SurfaceHit> {
+        let tool = self.ewm.seat.tablet_seat().get_tool(&event.tool())?;
+        let pos = self.compute_tablet_position(event)?;
         let time = event.time();
         let frame = tablet_axis_frame(event);
 
         let under = self.ewm.pointer_target_at(pos);
         tool.motion(
             self,
-            under,
+            under.clone(),
             &tablet::tool::MotionEvent {
                 location: pos,
                 serial: SERIAL_COUNTER.next_serial(),
@@ -1889,6 +1910,7 @@ impl State {
 
         self.ewm.tablet_cursor_location = Some(pos);
         self.ewm.queue_redraw_for_pointer();
+        under
     }
 
     pub(crate) fn on_tablet_tool_tip<B: InputBackend<Device: 'static>>(
@@ -1903,7 +1925,8 @@ impl State {
         match event.tip_state() {
             TabletToolTipState::Down => {
                 // Tip events can come together with axis event data with no separate axis event.
-                self.update_tablet_tool::<B>(&event, false);
+                let under = self.update_tablet_tool::<B>(&event, false);
+                self.send_deferred_keys_before(under.as_ref().map(|(surface, _)| surface));
                 let serial = SERIAL_COUNTER.next_serial();
                 tool.down(self, &tablet::tool::DownEvent { serial, time });
 

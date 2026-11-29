@@ -24,6 +24,7 @@ const KEY_A: u32 = 30 + 8;
 const KEY_LEFTSHIFT: u32 = 42 + 8;
 const KEY_LEFTALT: u32 = 56 + 8;
 const KEY_F2: u32 = 60 + 8;
+const BTN_LEFT: u32 = 0x110;
 
 fn tile(surface_id: u64, entries: Vec<LayoutEntry>) -> Frame {
     let mut frame = Frame::new(surface_id);
@@ -189,29 +190,16 @@ fn a_workspace_activation_focuses_the_frame_in_the_compositor() {
 
 // Keys typed into Emacs after an action wait until Emacs has read the Focus the action queued.
 
-/// Keyboard traffic a client saw: keys as `(keycode, pressed)`, modifiers as the depressed mask.
-#[derive(Debug, PartialEq)]
-enum Seen {
-    Key(u32, bool),
-    Mods(u32),
-}
-
-fn seen(client: &mut TestClient) -> Vec<Seen> {
+/// The keys and buttons a client saw as `(code, pressed)`.
+fn keys_seen(client: &mut TestClient) -> Vec<(u32, bool)> {
     client
         .drain_events()
         .into_iter()
         .filter_map(|event| match event {
-            ClientEvent::KeyboardKey { key, pressed } => Some(Seen::Key(key + 8, pressed)),
-            ClientEvent::KeyboardModifiers { depressed, .. } => Some(Seen::Mods(depressed)),
+            ClientEvent::KeyboardKey { key, pressed } => Some((key + 8, pressed)),
+            ClientEvent::PointerButton { button, pressed } => Some((button, pressed)),
             _ => None,
         })
-        .collect()
-}
-
-fn keys_seen(client: &mut TestClient) -> Vec<Seen> {
-    seen(client)
-        .into_iter()
-        .filter(|event| matches!(event, Seen::Key(..)))
         .collect()
 }
 
@@ -232,7 +220,7 @@ fn emacs_fixture(frames: usize) -> (Fixture, TestClient, Vec<u64>) {
     fix.sync_keyboard_focus();
     fix.roundtrip(&mut emacs);
     assert_eq!(fix.keyboard_focus_surface_id(), Some(ids[0]));
-    let _ = seen(&mut emacs);
+    let _ = emacs.drain_events();
     fix.install_event_channel();
     (fix, emacs, ids)
 }
@@ -250,6 +238,8 @@ enum Typed {
     Action,
     /// `KEY_A` or Shift, pressed or released.
     Key(u32, bool),
+    /// A left click on the focused frame.
+    Click,
     /// Emacs reads the channel.
     Drain,
 }
@@ -262,12 +252,35 @@ fn typed() -> impl Strategy<Value = Typed> {
             any::<bool>()
         )
             .prop_map(|(key, pressed)| Typed::Key(key, pressed)),
+        Just(Typed::Click),
         Just(Typed::Drain),
     ]
 }
 
-/// Keys for Emacs arrive in the order typed and none but a modifier arrives while Emacs has a
-/// focus to read, actions never wait.
+/// Whether the next of `typed` for `key` still to arrive is a release, as each key keeps its order.
+fn release_waits(typed: &[(u32, bool)], arrived: &[(u32, bool)], key: u32) -> bool {
+    let came = arrived.iter().filter(|k| k.0 == key).count();
+    typed.iter().filter(|k| k.0 == key).nth(came) == Some(&(key, false))
+}
+
+/// Each press but Shift in order, with whether Shift was down when it came.
+fn presses_under_shift(keys: &[(u32, bool)]) -> Vec<(u32, bool)> {
+    let mut shift = false;
+    keys.iter()
+        .filter_map(|&(key, pressed)| {
+            if key == KEY_LEFTSHIFT {
+                shift = pressed;
+                None
+            } else {
+                pressed.then_some((key, shift))
+            }
+        })
+        .collect()
+}
+
+/// Every key for Emacs arrives, each key in the order typed and each press or click under the Shift
+/// it was typed with, in order. A press but Shift waits while Emacs has a focus to read until a
+/// click follows it, a release waits only behind its own press, clicks and actions never wait.
 fn check_typed(ops: &[Typed]) -> Result<(), TestCaseError> {
     let _serial = SERIAL.lock().unwrap();
     let (mut fix, mut emacs, ids) = emacs_fixture(2);
@@ -275,28 +288,39 @@ fn check_typed(ops: &[Typed]) -> Result<(), TestCaseError> {
         "[(:key \"F6\" :description \"<f6>\" :dispatch (action focus-nth-frame :n 1))
           (:key \"F7\" :description \"<f7>\" :dispatch (action focus-nth-frame :n 2))]",
     );
-    let (mut focused, mut shifted, mut unread_focus) = (0, false, false);
+    let focused = |fix: &Fixture| {
+        let id = fix.ewm_ref().focused_frame_id();
+        ids.iter().position(|&frame| Some(frame) == id).unwrap()
+    };
+    let (mut shifted, mut unread_focus) = (false, false);
     let (mut typed, mut arrived) = (Vec::new(), Vec::new());
     for &op in ops {
         match op {
             // With Shift held the bound key is a key for Emacs like any other.
             Typed::Action if shifted => {
+                let key = [KEY_F6, KEY_F7][1 - focused(&fix)];
                 for pressed in [true, false] {
-                    fix.keyboard_key([KEY_F6, KEY_F7][1 - focused], pressed);
-                    typed.push(Seen::Key([KEY_F6, KEY_F7][1 - focused], pressed));
+                    fix.keyboard_key(key, pressed);
+                    typed.push((key, pressed));
                 }
             }
             Typed::Action => {
-                focused = 1 - focused;
-                tap(&mut fix, [KEY_F6, KEY_F7][focused]);
-                prop_assert_eq!(fix.ewm_ref().focused_frame_id(), Some(ids[focused]));
+                let other = 1 - focused(&fix);
+                tap(&mut fix, [KEY_F6, KEY_F7][other]);
+                prop_assert_eq!(fix.ewm_ref().focused_frame_id(), Some(ids[other]));
                 unread_focus = true;
             }
             Typed::Key(key, pressed) => {
                 fix.keyboard_key(key, pressed);
-                typed.push(Seen::Key(key, pressed));
+                typed.push((key, pressed));
                 if key == KEY_LEFTSHIFT {
                     shifted = pressed;
+                }
+            }
+            Typed::Click => {
+                for pressed in [true, false] {
+                    fix.pointer_button(BTN_LEFT, pressed);
+                    typed.push((BTN_LEFT, pressed));
                 }
             }
             Typed::Drain => {
@@ -306,19 +330,27 @@ fn check_typed(ops: &[Typed]) -> Result<(), TestCaseError> {
         }
         tick(&mut fix, &mut emacs);
         let now = keys_seen(&mut emacs);
-        if unread_focus {
+        // A click hands Emacs the keys typed before it.
+        if unread_focus && !matches!(op, Typed::Click) {
             prop_assert!(
                 now.iter()
-                    .all(|key| matches!(key, Seen::Key(KEY_LEFTSHIFT, _))),
+                    .all(|&(key, pressed)| key == KEY_LEFTSHIFT || !pressed),
                 "{:?}",
                 now
             );
         }
         arrived.extend(now);
+        for key in [KEY_A, KEY_F6, KEY_F7] {
+            prop_assert!(!release_waits(&typed, &arrived, key), "{} waits", key);
+        }
     }
     fix.drain_channel();
     tick(&mut fix, &mut emacs);
     arrived.extend(keys_seen(&mut emacs));
+    prop_assert_eq!(presses_under_shift(&arrived), presses_under_shift(&typed));
+    // The sort is stable and keeps the order of each key.
+    arrived.sort_by_key(|key| key.0);
+    typed.sort_by_key(|key| key.0);
     prop_assert_eq!(arrived, typed);
     Ok(())
 }
@@ -361,8 +393,8 @@ fn deferred_keys_reach_emacs_before_focus_leaves_it() {
     fix.drain_channel();
     fix.roundtrip(&mut emacs);
     fix.roundtrip(&mut app);
-    let _ = seen(&mut emacs);
-    let _ = seen(&mut app);
+    let _ = emacs.drain_events();
+    let _ = app.drain_events();
 
     tap(&mut fix, KEY_F5);
     fix.keyboard_key(KEY_A, true);
@@ -385,9 +417,6 @@ fn deferred_keys_reach_emacs_before_focus_leaves_it() {
     assert_eq!(fix.keyboard_focus_surface_id(), Some(app_id));
     fix.roundtrip(&mut emacs);
     fix.roundtrip(&mut app);
-    assert_eq!(
-        keys_seen(&mut emacs),
-        vec![Seen::Key(KEY_A, true), Seen::Key(KEY_A, false)]
-    );
+    assert_eq!(keys_seen(&mut emacs), vec![(KEY_A, true), (KEY_A, false)]);
     assert_eq!(keys_seen(&mut app), vec![]);
 }
