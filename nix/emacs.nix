@@ -26,14 +26,14 @@
 let
   source = {
     "31" = {
-      version = "31.1";
-      rev = "cd15b4b6101c7bd765f6169dba8ff593208f28f6";
-      hash = "sha256-OVjrtoSsbsBsOPw73BxX9KLTNvdXZAVXRyrZkoj1aqk=";
+      version = "31.2";
+      rev = "c8abe057396bc5208fc367d6386e1e7e198ad344";
+      hash = "sha256-vWiNhzmhsDsrTItbpP1JgenJmXdzYYdXb5RsnKWN0vo=";
     };
     "32" = {
       version = "32.0.50";
-      rev = "5b2940417ac763ed15f300e761206370c5cfd3af";
-      hash = "sha256-l2aTobQmlZi3+hgdRSvFNfkCjq6dgY9VHTcXJ+K+yZY=";
+      rev = "a5d291dcae1a50ad4a01aab9eb29d1e7f8677408";
+      hash = "sha256-lW3nnWXcniKPzmoItjGYln3Vj5PeGJ38+h+zorpoX7k=";
     };
   }.${release};
 in
@@ -56,7 +56,8 @@ in
   # Both branches already carry these fixes; nixpkgs' backports no longer apply.
   patches = lib.filter
     (p: !lib.any (name: lib.hasSuffix name (toString p))
-       [ "CVE-2024-53920.patch" "CVE-2026-108976.patch" ])
+       [ "CVE-2024-53920.patch" "CVE-2026-108976.patch"
+         "fix-arbitrary-code-execution-in-dot-dir-locals-dot-el-handling.patch" ])
     old.patches;
 
   # Drop the image opt-outs the bare (no-GTK) build inherits, then turn the
