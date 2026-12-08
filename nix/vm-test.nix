@@ -11,8 +11,8 @@
   makeWrapper,
   writeShellApplication,
   writeText,
-  withSkia,
-  emacsPackage ? null,
+  emacs-pgtk,
+  emacsPackage ? emacs-pgtk,
 }:
 let
   # Mesa from this nixpkgs, the host GL stack may link another glibc.
@@ -29,7 +29,7 @@ let
   };
 
   test = testers.runNixOSTest {
-    name = "ewm-session-${if withSkia then "pwayl" else "pgtk"}";
+    name = "ewm-session-${emacsPackage.pname}";
     qemu.package = qemu-virgl;
 
     nodes.machine =
@@ -38,10 +38,7 @@ let
         imports = [ ./service.nix ];
         programs.ewm = {
           enable = true;
-          inherit withSkia;
-          emacsPackage = lib.mkIf (emacsPackage != null) (
-            emacsPackage.pkgs.withPackages (_: [ config.programs.ewm.ewmPackage ])
-          );
+          emacsPackage = emacsPackage.pkgs.withPackages (_: [ config.programs.ewm.ewmPackage ]);
         };
         services.greetd = {
           enable = true;
@@ -226,7 +223,7 @@ let
 
       with subtest("the compositor logged no error"):
           # pgtk closes its Wayland fd twice in delete-terminal, which can close a compositor fence.
-          errors = machine.succeed("journalctl -q -b --no-pager -p err _SYSTEMD_USER_UNIT=ewm.service${if withSkia then "" else " | sed /eglDupNativeFenceFDANDROID/d"}").strip()
+          errors = machine.succeed("journalctl -q -b --no-pager -p err _SYSTEMD_USER_UNIT=ewm.service${lib.optionalString (emacsPackage == emacs-pgtk) " | sed /eglDupNativeFenceFDANDROID/d"}").strip()
           assert not errors, f"the compositor logged:\n{errors}"
     '';
   };

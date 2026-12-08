@@ -19,17 +19,20 @@
 
       nixosModules.default = import ./nix/service.nix;
 
-      packages = perSystem (pkgs: {
-        default = pkgs.ewm;
-        inherit (pkgs) emacs31-pwayl emacs32-pwayl;
-        # Run outside the sandbox, see nix/vm-test.nix.
-        session-test-pwayl = pkgs.callPackage ./nix/vm-test.nix { withSkia = true; };
-        session-test-pwayl32 = pkgs.callPackage ./nix/vm-test.nix {
-          withSkia = true;
-          emacsPackage = pkgs.emacs32-pwayl;
-        };
-        session-test-pgtk = pkgs.callPackage ./nix/vm-test.nix { withSkia = false; };
-      });
+      packages = perSystem (
+        pkgs:
+        let
+          # Run outside the sandbox, see nix/vm-test.nix.
+          session-test-pgtk = pkgs.callPackage ./nix/vm-test.nix { };
+        in
+        {
+          default = pkgs.ewm;
+          inherit (pkgs) emacs31-pwayl emacs32-pwayl;
+          inherit session-test-pgtk;
+          session-test-pwayl = session-test-pgtk.override { emacsPackage = pkgs.emacs31-pwayl; };
+          session-test-pwayl32 = session-test-pgtk.override { emacsPackage = pkgs.emacs32-pwayl; };
+        }
+      );
 
       checks = perSystem (pkgs: {
         ewm-pgtk = pkgs.ewm;

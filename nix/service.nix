@@ -13,9 +13,6 @@
 let
   cfg = config.programs.ewm;
 
-  # Emacs 31 with the native Wayland + Skia backend that EWM renders through.
-  emacs31-pwayl = pkgs.callPackage ./emacs.nix { };
-
   ewmPackage = pkgs.callPackage ./default.nix {
     withScreencastSupport = cfg.screencast.enable;
     emacsPackage = cfg.emacsPackage.emacs or cfg.emacsPackage;
@@ -56,19 +53,10 @@ in
       description = "The EWM package to use.";
     };
 
-    withSkia = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = "Use the native Wayland + Skia Emacs (emacs31-pwayl) instead of the default pgtk build.";
-    };
-
     emacsPackage = lib.mkOption {
       type = lib.types.package;
-      default =
-        if cfg.withSkia
-        then emacs31-pwayl.pkgs.withPackages (_: [ ewmPackage ])
-        else pkgs.emacs-pgtk.pkgs.withPackages (_: [ ewmPackage ]);
-      description = "Emacs package to use. Defaults to a pgtk build, or emacs31-pwayl when withSkia is set. Must carry the EWM package.";
+      default = pkgs.emacs-pgtk.pkgs.withPackages (_: [ ewmPackage ]);
+      description = "Emacs package to use. Defaults to a pgtk build. Must carry the EWM package.";
       example = lib.literalExpression "pkgs.emacs32-pwayl.pkgs.withPackages (_: [ config.programs.ewm.ewmPackage ])";
     };
 
