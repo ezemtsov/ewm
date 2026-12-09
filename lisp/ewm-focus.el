@@ -76,7 +76,10 @@ window switching is handled by `ewm--handle-focus' from those events."
   "Make the selection change a command boundary, as a frame switch is."
   ;; A macro would record the event, `read-event' would return it.
   (cond (defining-kbd-macro)
-        (this-command (add-hook 'post-command-hook #'ewm--unread-focus-change 90))
+        ;; Mid touch sequence `touch-screen-translate-touch' would return
+        ;; the event and drop the touch, so wait for its command too.
+        ((or this-command (bound-and-true-p touch-screen-current-tool))
+         (add-hook 'post-command-hook #'ewm--unread-focus-change 90))
         (t (ewm--unread-focus-change))))
 
 (defun ewm--handle-focus (event)

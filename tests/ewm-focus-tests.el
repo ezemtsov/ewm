@@ -369,6 +369,19 @@ buffer; `mapped' displays and publishes it."
                    (list (list 'ewm-focus-change (selected-frame)))))
     (should-not post-command-hook)))
 
+(defvar touch-screen-current-tool)
+
+(ert-deftest ewm-focus/selection-change-during-touch-waits-for-its-command ()
+  "A touch sequence in translation would return the boundary and drop the touch."
+  (ewm-focus-tests--with-two-windows
+    (let ((touch-screen-current-tool '(0)))
+      (ewm-test--drain event))
+    (should-not unread-command-events)
+    (run-hooks 'post-command-hook)
+    (should (equal unread-command-events
+                   (list (list 'ewm-focus-change (selected-frame)))))
+    (should-not post-command-hook)))
+
 (ert-deftest ewm-focus/focus-change-is-held-back-like-a-frame-switch ()
   "The event waits for the key sequence in progress, as `switch-frame' does."
   (should (eq (get 'ewm-focus-change 'event-kind) 'switch-frame))
