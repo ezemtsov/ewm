@@ -1131,7 +1131,10 @@ fn is_running() -> bool {
 /// Get the Wayland display socket name (if compositor is running).
 #[defun]
 fn socket() -> Result<Option<String>> {
-    Ok(std::env::var("EWM_WAYLAND_DISPLAY").ok())
+    // The backend exports its socket into the process environment on start.
+    Ok(std::env::var("WAYLAND_DISPLAY")
+        .ok()
+        .filter(|_| is_running()))
 }
 
 // Module Command Functions (direct Emacs -> Compositor)
