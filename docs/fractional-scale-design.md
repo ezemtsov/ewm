@@ -359,10 +359,10 @@ window shadows, resize previews). EWM delegates all complex rendering to clients
 
 ```sh
 # Check fractional scale protocol is advertised
-WAYLAND_DISPLAY=wayland-ewm-vt2 wayland-info | grep fractional
+WAYLAND_DISPLAY=wayland-1 wayland-info | grep fractional
 
 # Trace protocol messages for a specific app
-WAYLAND_DISPLAY=wayland-ewm-vt2 WAYLAND_DEBUG=1 firefox 2>&1 | grep -E 'preferred_scale|buffer_scale|enter|leave'
+WAYLAND_DISPLAY=wayland-1 WAYLAND_DEBUG=1 firefox 2>&1 | grep -E 'preferred_scale|buffer_scale|enter|leave'
 
 # Check Firefox DPR (in Firefox devtools console)
 window.devicePixelRatio

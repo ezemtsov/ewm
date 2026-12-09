@@ -180,7 +180,7 @@ fn every_event() -> Vec<Event> {
         Event::Bell { id: None },
         Event::IdleStateChanged { idle: true },
         Event::Environment {
-            vars: HashMap::from([("WAYLAND_DISPLAY".to_string(), "wayland-ewm-vt2".to_string())]),
+            vars: HashMap::from([("WAYLAND_DISPLAY".to_string(), "wayland-1".to_string())]),
         },
         Event::FrameShown { id: 1 },
         Event::FrameHidden { id: 1 },

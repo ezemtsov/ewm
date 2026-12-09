@@ -12,7 +12,7 @@ Out of scope: keeping live Wayland surfaces across the restart. The
 compositor is a thread of the Emacs process, a restart is a new process, the
 socket and every client connection die with it. Surfaces are relaunched, not
 kept. Qt 6.6 and later reconnect on their own when `QT_WAYLAND_RECONNECT` is
-set and the socket name is stable (it is, `wayland-ewm-vt1`). GTK, Firefox,
+set and the socket name is stable (a restart takes the same first free `wayland-N`). GTK, Firefox,
 Chromium and Electron exit.
 
 ## The mode is desktop-save-mode

@@ -2858,8 +2858,7 @@ pub fn run_drm(cursor: crate::config::Cursor) -> anyhow::Result<()> {
 
     // Initialize Wayland socket - display is moved into event loop source
     let socket_name = Ewm::init_wayland_listener(display, &event_loop.handle())?;
-    let socket_name_str = socket_name.to_string_lossy().to_string();
-    info!("Wayland socket: {:?}", socket_name);
+    info!("Wayland socket: {socket_name}");
 
     let ewm = Ewm::new(display_handle.clone(), event_loop.handle(), true, cursor);
 
@@ -2954,7 +2953,7 @@ pub fn run_drm(cursor: crate::config::Cursor) -> anyhow::Result<()> {
 
     // Build complete environment
     let mut env_vars = std::collections::HashMap::<String, String>::from([
-        ("WAYLAND_DISPLAY".into(), socket_name_str),
+        ("WAYLAND_DISPLAY".into(), socket_name),
         ("XDG_CURRENT_DESKTOP".into(), "ewm".into()),
         ("XDG_SESSION_TYPE".into(), "wayland".into()),
     ]);

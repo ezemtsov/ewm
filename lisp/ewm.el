@@ -14,7 +14,7 @@
 ;;   Starts the compositor as a thread within Emacs.
 ;;
 ;; Start apps inside the compositor:
-;;   WAYLAND_DISPLAY=wayland-ewm foot
+;;   WAYLAND_DISPLAY=wayland-1 foot
 ;;
 ;; Surfaces automatically align with the Emacs window displaying their buffer.
 ;;

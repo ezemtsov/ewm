@@ -34,7 +34,7 @@
     (bell (id . 7))
     (bell (id))
     (idle_state_changed (idle . t))
-    (environment (vars (WAYLAND_DISPLAY . "wayland-ewm-vt2")))
+    (environment (vars (WAYLAND_DISPLAY . "wayland-1")))
     (frame_shown (id . 1))
     (frame_hidden (id . 1))
     (overview (open . t))

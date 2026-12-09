@@ -69,22 +69,6 @@ pub use tracy::VBlankFrameTracker;
 #[doc(hidden)]
 pub mod testing;
 
-/// The VT of the session, the active one may belong to another session.
-pub fn current_vt() -> Option<u32> {
-    let vt = std::env::var("XDG_VTNR")
-        .or_else(|_| std::fs::read_to_string("/sys/class/tty/tty0/active"))
-        .ok()?;
-    vt.trim().trim_start_matches("tty").parse().ok()
-}
-
-/// Get a VT-specific suffix for socket names.
-/// Returns "-vt{N}" if on a VT, empty string otherwise.
-pub fn vt_suffix() -> String {
-    current_vt()
-        .map(|vt| format!("-vt{}", vt))
-        .unwrap_or_default()
-}
-
 /// Register the server `Display` as a calloop source so inserted clients
 /// dispatch on each event-loop tick. Shared by production and test fixtures.
 pub fn register_display_source(event_loop: &LoopHandle<State>, display: Display<State>) {
@@ -2466,12 +2450,9 @@ impl Ewm {
     pub fn init_wayland_listener(
         display: Display<State>,
         event_loop: &LoopHandle<State>,
-    ) -> anyhow::Result<std::ffi::OsString> {
-        // Automatically derive socket name from current VT for multi-instance support
-        let socket_name = format!("wayland-ewm{}", crate::vt_suffix());
-        info!("Creating Wayland socket with name: {}", socket_name);
-        let socket = ListeningSocketSource::with_name(&socket_name)?;
-        let socket_name = socket.socket_name().to_os_string();
+    ) -> anyhow::Result<String> {
+        let socket = ListeningSocketSource::new_auto()?;
+        let socket_name = socket.socket_name().to_string_lossy().into_owned();
 
         event_loop
             .insert_source(socket, |client, _, state| {
