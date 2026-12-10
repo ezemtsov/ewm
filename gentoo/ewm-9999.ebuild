@@ -79,6 +79,8 @@ src_configure() {
 
 src_compile() {
 	cargo_src_compile
+
+	export EWM_MODULE_PATH="${S}/$(cargo_target_dir)/libewm_core.so"
 	BYTECOMPFLAGS="-L ../lisp" elisp-compile ../lisp/*.el
 }
 
