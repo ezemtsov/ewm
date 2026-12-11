@@ -10,7 +10,8 @@
 //!       client holds pointer focus on, per its enter/leave stream, is the
 //!       hit-test target under the pointer, and at most one client holds it.
 //!       A click grab pins it where it was. A DnD grab speaks data_device,
-//!       not wl_pointer, so E1 waits for the drop.
+//!       not wl_pointer, so E1 waits for the drop. A slide under the pointer
+//!       pins pointer focus too.
 //!
 //! E2  - Coordinates come from the drawn view. When the app toplevel holds
 //!       pointer focus, the surface-local position it was last told puts the
@@ -843,6 +844,14 @@ fn check_e1(h: &Harness) -> Result<(), TestCaseError> {
         return Ok(());
     }
     let p = h.pointer();
+    if ewm.is_animating_at(p) {
+        prop_assert_eq!(
+            focus.as_ref(),
+            h.focus_before_op.as_ref(),
+            "E1: a slide under the pointer must keep pointer focus where it was",
+        );
+        return Ok(());
+    }
     let hit = server_hit_key(ewm, ewm.surface_under_point(p).as_ref().map(|(s, _)| s));
     prop_assert_eq!(
         focus.as_ref(),
@@ -1505,6 +1514,20 @@ fn a_frame_sliding_over_the_view_of_its_neighbour() {
         Op::MoveFrameMidway {
             delta: -1,
             progress_ms: 120,
+        },
+    ])
+    .unwrap();
+}
+
+#[test]
+fn a_fullscreen_view_sliding_under_the_pointer() {
+    check_ops(&[
+        Op::SetClientFullscreen { on: true },
+        Op::ApplyTwoFrameLayout { output: 0 },
+        Op::WarpPointer { x: 400, y: 0 },
+        Op::MoveFrameMidway {
+            delta: -1,
+            progress_ms: 27,
         },
     ])
     .unwrap();
