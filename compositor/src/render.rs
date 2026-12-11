@@ -29,8 +29,8 @@ use smithay::backend::renderer::element::surface::{
 use smithay::backend::renderer::element::utils::{
     CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement,
 };
-use smithay::backend::renderer::element::{Element, Kind, RenderElement, render_elements};
-use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
+use smithay::backend::renderer::element::{Element, Kind, RenderElement};
+use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::sync::SyncPoint;
 use smithay::desktop::{LayerMap, PopupManager, layer_map_for_output};
 use smithay::output::{Output, OutputModeSource};
@@ -51,8 +51,9 @@ use crate::layout::{FrameLocation, LayoutEntryLocation};
 use crate::protocols::screencopy::{Screencopy, ScreencopyBuffer};
 use crate::render_helpers::background_effect;
 use crate::render_helpers::framebuffer_effect::FramebufferEffectElement;
+use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
+use crate::render_helpers::renderer::EwmRenderer;
 use crate::render_helpers::shadow_style::{BackgroundEffect, Blur, CornerRadius};
-use crate::render_helpers::texture::TextureRenderElement;
 use crate::render_helpers::zoom::ZoomRenderElement;
 use crate::render_helpers::{render_to_dmabuf, render_to_shm};
 use crate::surface::{SurfaceState, view_box};
@@ -61,13 +62,13 @@ use crate::{Ewm, LayoutEntry, LayoutEntryId, State, tracy_span};
 /// Render a window's surface tree without its popups. Popups are emitted once
 /// per surface via `window_popup_placements`. Smithay's `Window::render_elements`
 /// would otherwise inline them at every view's location, duplicating across outputs.
-fn render_window_without_popups(
+fn render_window_without_popups<R: EwmRenderer>(
     window: &smithay::desktop::Window,
-    renderer: &mut GlesRenderer,
+    renderer: &mut R,
     location: Point<i32, Physical>,
     scale: Scale<f64>,
     alpha: f32,
-) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
+) -> Vec<WaylandSurfaceRenderElement<R>> {
     let Some(surface) = window.wl_surface() else {
         return Vec::new();
     };
@@ -82,9 +83,9 @@ fn render_window_without_popups(
 }
 
 /// Render `window` without its popups into `content` at `loc`.
-fn push_window(
-    content: &mut Vec<ContentRenderElement>,
-    renderer: &mut GlesRenderer,
+fn push_window<R: EwmRenderer>(
+    content: &mut Vec<ContentRenderElement<R>>,
+    renderer: &mut R,
     window: &smithay::desktop::Window,
     loc: Point<i32, Physical>,
     scale: Scale<f64>,
@@ -94,41 +95,41 @@ fn push_window(
     content.extend(elements.into_iter().map(ContentRenderElement::Surface));
 }
 
-render_elements! {
-    pub ViewContentElement<=GlesRenderer>;
-    Surface=WaylandSurfaceRenderElement<GlesRenderer>,
-    Texture=TextureRenderElement<GlesTexture>,
+crate::ewm_render_elements! {
+    ViewContentElement<R> => {
+        Surface = WaylandSurfaceRenderElement<R>,
+        Texture = PrimaryGpuTextureRenderElement,
+    }
 }
 
-type ConstrainedRenderElement = CropRenderElement<RescaleRenderElement<ViewContentElement>>;
+type ConstrainedRenderElement<R> = CropRenderElement<RescaleRenderElement<ViewContentElement<R>>>;
 
 // Output content the overview zooms: frames, their views, floating frames,
 // window popups, the bottom/background layers and the output fill.
-render_elements! {
-    pub ContentRenderElement<=GlesRenderer>;
-    Surface=WaylandSurfaceRenderElement<GlesRenderer>,
-    Constrained=ConstrainedRenderElement,
-    SolidColor=SolidColorRenderElement,
-    Shadow=crate::render_helpers::shadow::ShadowRenderElement,
-    BackgroundEffect=FramebufferEffectElement,
-    Texture=TextureRenderElement<GlesTexture>,
+crate::ewm_render_elements! {
+    ContentRenderElement<R> => {
+        Surface = WaylandSurfaceRenderElement<R>,
+        Constrained = ConstrainedRenderElement<R>,
+        SolidColor = SolidColorRenderElement,
+        Shadow = crate::render_helpers::shadow::ShadowRenderElement,
+        BackgroundEffect = FramebufferEffectElement,
+        Texture = PrimaryGpuTextureRenderElement,
+    }
 }
 
 /// Content scaled about the output origin, then moved into place.
-pub type ZoomedRenderElement = ZoomRenderElement<ContentRenderElement>;
+pub type ZoomedRenderElement<R> = ZoomRenderElement<ContentRenderElement<R>>;
 
-// Combined render element type for ewm.
-// Generated via Smithay's `render_elements!` macro, which auto-derives
-// `Element`, `RenderElement<GlesRenderer>`, and `From` impls for each variant.
-render_elements! {
-    pub EwmRenderElement<=GlesRenderer>;
-    Surface=WaylandSurfaceRenderElement<GlesRenderer>,
-    Constrained=ConstrainedRenderElement,
-    Cursor=MemoryRenderBufferRenderElement<GlesRenderer>,
-    SolidColor=SolidColorRenderElement,
-    Texture=TextureRenderElement<GlesTexture>,
-    Zoomed=ZoomedRenderElement,
-    BackgroundEffect=FramebufferEffectElement,
+crate::ewm_render_elements! {
+    EwmRenderElement<R> => {
+        Surface = WaylandSurfaceRenderElement<R>,
+        Constrained = ConstrainedRenderElement<R>,
+        Cursor = MemoryRenderBufferRenderElement<R>,
+        SolidColor = SolidColorRenderElement,
+        Texture = PrimaryGpuTextureRenderElement,
+        Zoomed = ZoomedRenderElement<R>,
+        BackgroundEffect = FramebufferEffectElement,
+    }
 }
 
 /// A solid colour buffer drawn at `loc`.
@@ -143,18 +144,19 @@ fn solid(
 /// Render layer surfaces on a specific layer to element list.
 /// LayerMap returns layers in reverse stacking order, so we reverse to get correct order.
 fn render_layer<
-    E: From<WaylandSurfaceRenderElement<GlesRenderer>> + From<FramebufferEffectElement>,
+    R: EwmRenderer,
+    E: From<WaylandSurfaceRenderElement<R>> + From<FramebufferEffectElement>,
 >(
     layer_map: &LayerMap,
     layer: Layer,
-    renderer: &mut GlesRenderer,
+    renderer: &mut R,
     scale: Scale<f64>,
     blur_config: Blur,
     elements: &mut Vec<E>,
 ) {
     for surface in layer_map.layers_on(layer).rev() {
         if let Some(geo) = layer_map.layer_geometry(surface) {
-            let render_elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            let render_elements: Vec<WaylandSurfaceRenderElement<R>> =
                 render_elements_from_surface_tree(
                     renderer,
                     surface.wl_surface(),
@@ -246,14 +248,14 @@ fn push_view_background_effect<E: From<FramebufferEffectElement>>(
     );
 }
 
-pub fn render_cursor_elements(
+pub fn render_cursor_elements<R: EwmRenderer>(
     ewm: &Ewm,
-    renderer: &mut GlesRenderer,
+    renderer: &mut R,
     cursor_texture_cache: &CursorTextureCache,
     output: &Output,
     scale: Scale<f64>,
     pointer_pos: Point<f64, smithay::utils::Logical>,
-) -> Vec<EwmRenderElement> {
+) -> Vec<EwmRenderElement<R>> {
     let cursor_scale = output.current_scale().integer_scale();
     match ewm.cursor_manager.get_render_cursor(cursor_scale) {
         RenderCursor::Hidden => Vec::new(),
@@ -354,9 +356,9 @@ impl<'a> ViewPlace<'a> {
 
 /// A view's contents at their scale, the old contents of a fade under them where they were, then
 /// its backdrop.
-fn push_view(
-    content: &mut Vec<ContentRenderElement>,
-    renderer: &mut GlesRenderer,
+fn push_view<R: EwmRenderer>(
+    content: &mut Vec<ContentRenderElement<R>>,
+    renderer: &mut R,
     place: &ViewPlace<'_>,
     output: &Output,
     backdrop: Option<&SolidColorBuffer>,
@@ -440,13 +442,13 @@ fn push_view(
 }
 
 /// Push `view_elements` rescaled and cropped as `view` says.
-pub(crate) fn push_constrained<I, E>(
+pub(crate) fn push_constrained<R: EwmRenderer, I, E>(
     elements: &mut Vec<E>,
     view_elements: impl IntoIterator<Item = I>,
     view: ViewBox,
 ) where
-    I: Into<ViewContentElement>,
-    E: From<ConstrainedRenderElement>,
+    I: Into<ViewContentElement<R>>,
+    E: From<ConstrainedRenderElement<R>>,
 {
     elements.extend(
         view_elements
@@ -459,13 +461,13 @@ pub(crate) fn push_constrained<I, E>(
 
 /// `fade`'s old contents in `old`, over `reach`: under the live view in `old.clip` they sum with
 /// it to `alpha`, beyond it they fade out on their own.
-fn fade_elements(
+fn fade_elements<R: EwmRenderer>(
     fade: &ResizeFade,
     progress: f32,
     old: ViewBox,
     reach: Rectangle<i32, Physical>,
     alpha: f32,
-) -> Vec<ConstrainedRenderElement> {
+) -> Vec<ConstrainedRenderElement<R>> {
     // Under a live view at alpha * progress, the old contents sum to alpha * (1 - progress).
     let shown = alpha * progress;
     let under = if shown >= 1. {
@@ -512,14 +514,15 @@ fn frame_bounds(
 
 /// A view's elements, scaled and cropped, over the old contents `under`, over the blur.
 pub(crate) fn push_view_elements<
-    E: From<ConstrainedRenderElement> + From<FramebufferEffectElement>,
+    R: EwmRenderer,
+    E: From<ConstrainedRenderElement<R>> + From<FramebufferEffectElement>,
 >(
     elements: &mut Vec<E>,
     window: &smithay::desktop::Window,
-    view_elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>>,
+    view_elements: Vec<WaylandSurfaceRenderElement<R>>,
     view: ViewBox,
     ns: Option<usize>,
-    under: Vec<ConstrainedRenderElement>,
+    under: Vec<ConstrainedRenderElement<R>>,
     blur_config: Blur,
 ) {
     push_constrained(elements, view_elements, view);
@@ -528,12 +531,11 @@ pub(crate) fn push_view_elements<
 }
 
 /// The layer-shell layers of one pass, the top two above the zoomed content, the rest within it.
-#[derive(Default)]
-struct Layers {
-    overlay: Vec<EwmRenderElement>,
-    top: Vec<EwmRenderElement>,
-    bottom: Vec<ContentRenderElement>,
-    background: Vec<ContentRenderElement>,
+struct Layers<R: EwmRenderer> {
+    overlay: Vec<EwmRenderElement<R>>,
+    top: Vec<EwmRenderElement<R>>,
+    bottom: Vec<ContentRenderElement<R>>,
+    background: Vec<ContentRenderElement<R>>,
 }
 
 /// The working area and the strip viewport.
@@ -570,10 +572,10 @@ impl ViewCommon<'_> {
 
     /// `frame`'s views in `space`, only the fullscreen one when it covers the rest. True when
     /// it does.
-    fn push_frame_views(
+    fn push_frame_views<R: EwmRenderer>(
         &self,
-        content: &mut Vec<ContentRenderElement>,
-        renderer: &mut GlesRenderer,
+        content: &mut Vec<ContentRenderElement<R>>,
+        renderer: &mut R,
         frame: &strip::Frame,
         space: FrameSpace,
     ) -> bool {
@@ -609,9 +611,9 @@ impl ViewCommon<'_> {
 }
 
 /// One output's render pass: its geometry and zoom, and the elements collected so far.
-struct OutputRender<'a> {
+struct OutputRender<'a, R: EwmRenderer> {
     ewm: &'a Ewm,
-    renderer: &'a mut GlesRenderer,
+    renderer: &'a mut R,
     output: &'a Output,
     include_cursor: bool,
     scale: Scale<f64>,
@@ -621,19 +623,14 @@ struct OutputRender<'a> {
     zoom_offset: Point<i32, Physical>,
     slide_offset: Point<i32, Physical>,
     /// Front to back, as rendering wants them.
-    elements: Vec<EwmRenderElement>,
-    cursor: Vec<EwmRenderElement>,
+    elements: Vec<EwmRenderElement<R>>,
+    cursor: Vec<EwmRenderElement<R>>,
     /// The zoomed section under construction, in output-local coordinates.
-    content: Vec<ContentRenderElement>,
+    content: Vec<ContentRenderElement<R>>,
 }
 
-impl<'a> OutputRender<'a> {
-    fn new(
-        ewm: &'a Ewm,
-        renderer: &'a mut GlesRenderer,
-        output: &'a Output,
-        include_cursor: bool,
-    ) -> Self {
+impl<'a, R: EwmRenderer> OutputRender<'a, R> {
+    fn new(ewm: &'a Ewm, renderer: &'a mut R, output: &'a Output, include_cursor: bool) -> Self {
         let scale = Scale::from(output.current_scale().fractional_scale());
         let rect = ewm.layout.output_rect(output).unwrap_or_default();
         let blur = ewm.config.blur;
@@ -711,15 +708,14 @@ impl<'a> OutputRender<'a> {
             pointer_x + dnd_icon.offset.x as f64 - self.rect.loc.x as f64,
             pointer_y + dnd_icon.offset.y as f64 - self.rect.loc.y as f64,
         ));
-        let icon_elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-            render_elements_from_surface_tree(
-                self.renderer,
-                &dnd_icon.surface,
-                icon_pos.to_physical_precise_round(self.scale),
-                self.scale,
-                1.,
-                Kind::ScanoutCandidate,
-            );
+        let icon_elements: Vec<WaylandSurfaceRenderElement<R>> = render_elements_from_surface_tree(
+            self.renderer,
+            &dnd_icon.surface,
+            icon_pos.to_physical_precise_round(self.scale),
+            self.scale,
+            1.,
+            Kind::ScanoutCandidate,
+        );
         self.elements
             .extend(icon_elements.into_iter().map(EwmRenderElement::Surface));
     }
@@ -731,7 +727,7 @@ impl<'a> OutputRender<'a> {
         }
         let state = self.ewm.output_state.get(self.output).unwrap();
         if let Some(surface) = state.lock_surface.as_ref() {
-            let lock_elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            let lock_elements: Vec<WaylandSurfaceRenderElement<R>> =
                 render_elements_from_surface_tree(
                     self.renderer,
                     surface.wl_surface(),
@@ -752,8 +748,13 @@ impl<'a> OutputRender<'a> {
     }
 
     /// The four layer-shell layers, each in stacking order.
-    fn layers(&mut self) -> Layers {
-        let mut layers = Layers::default();
+    fn layers(&mut self) -> Layers<R> {
+        let mut layers = Layers {
+            overlay: Vec::new(),
+            top: Vec::new(),
+            bottom: Vec::new(),
+            background: Vec::new(),
+        };
         // The RefMut lives for this scope only. Taking the layer map again meanwhile, as
         // get_working_area does, would panic.
         let layer_map = layer_map_for_output(self.output);
@@ -939,7 +940,7 @@ impl<'a> OutputRender<'a> {
 
     /// Panel exclusive zones in the fill colour, the wallpaper layers, the output fill, and in the
     /// overview its shadow and backdrop.
-    fn background(&mut self, geo: &FrameGeo, mut layers: Layers) {
+    fn background(&mut self, geo: &FrameGeo, mut layers: Layers<R>) {
         let scale = self.scale;
         let output_size = self.rect.size;
         let mut backdrop = None;
@@ -985,7 +986,7 @@ impl<'a> OutputRender<'a> {
         );
     }
 
-    fn finish(self) -> (Vec<EwmRenderElement>, Vec<EwmRenderElement>) {
+    fn finish(self) -> (Vec<EwmRenderElement<R>>, Vec<EwmRenderElement<R>>) {
         (self.elements, self.cursor)
     }
 }
@@ -1077,15 +1078,15 @@ impl Ewm {
 ///    (these three also slide off when hidden), panel exclusive zones in the fill colour, bottom
 ///    and background layers, the output fill and the overview shadow
 /// 5. Overview backdrop
-pub fn collect_render_elements_for_output(
+pub fn collect_render_elements_for_output<R: EwmRenderer>(
     ewm: &Ewm,
-    renderer: &mut GlesRenderer,
+    renderer: &mut R,
     cursor_texture_cache: &CursorTextureCache,
     output: &Output,
     include_cursor: bool,
-) -> (Vec<EwmRenderElement>, Vec<EwmRenderElement>) {
+) -> (Vec<EwmRenderElement<R>>, Vec<EwmRenderElement<R>>) {
     tracy_span!("collect_render_elements");
-    crate::render_helpers::init(renderer);
+    crate::render_helpers::init(renderer.as_gles_renderer());
     let mut pass = OutputRender::new(ewm, renderer, output, include_cursor);
     pass.cursor(cursor_texture_cache);
     pass.dnd_icon();
@@ -1120,7 +1121,7 @@ pub fn collect_render_elements_for_output(
 
 /// `frame`'s views about its own origin, closing ones on top, the fullscreen one over the rest.
 fn render_frame_views(
-    content: &mut Vec<ContentRenderElement>,
+    content: &mut Vec<ContentRenderElement<GlesRenderer>>,
     renderer: &mut GlesRenderer,
     ewm: &Ewm,
     frame: &crate::layout::strip::Frame,
@@ -1136,8 +1137,8 @@ fn render_frame_views(
 }
 
 /// `closing` views fading out about the frame origin at `origin`.
-fn push_closing_views(
-    content: &mut Vec<ContentRenderElement>,
+fn push_closing_views<R: EwmRenderer>(
+    content: &mut Vec<ContentRenderElement<R>>,
     closing: &[Closing],
     origin: Point<f64, Logical>,
 ) {
@@ -1197,7 +1198,7 @@ fn frame_own_space(ewm: &Ewm, frame: &crate::layout::strip::Frame, bake: &Bake<'
 
 /// `entry` about its frame's origin, without blur.
 fn push_frame_view(
-    content: &mut Vec<ContentRenderElement>,
+    content: &mut Vec<ContentRenderElement<GlesRenderer>>,
     renderer: &mut GlesRenderer,
     ewm: &Ewm,
     entry: &LayoutEntry,
@@ -1240,7 +1241,7 @@ pub(crate) fn render_closing_view(
 
     let bake = bake_env(ewm, location.frame_location());
     let space = frame_own_space(ewm, location.frame, &bake);
-    let mut content: Vec<ContentRenderElement> = Vec::new();
+    let mut content = Vec::new();
     push_frame_view(&mut content, renderer, ewm, location.entry, space, &bake);
     Snapshot::new(renderer, &content, bake.scale)
 }
@@ -1258,7 +1259,7 @@ pub fn render_frame_snapshot(
     let bake = bake_env(ewm, location);
     let scale = bake.scale;
 
-    let mut content: Vec<ContentRenderElement> = Vec::new();
+    let mut content = Vec::new();
     render_frame_views(&mut content, renderer, ewm, location.frame, &bake);
     // Like the live pass, no frame surface or shadow before the frame has shown a buffer.
     if let Some(surface) = ewm.surfaces.get(&id)
@@ -1301,10 +1302,11 @@ pub(crate) fn render_view_snapshot(
 
 /// Render one popup placement into `elements`.
 fn push_popup<
-    E: From<WaylandSurfaceRenderElement<GlesRenderer>> + From<FramebufferEffectElement>,
+    R: EwmRenderer,
+    E: From<WaylandSurfaceRenderElement<R>> + From<FramebufferEffectElement>,
 >(
     elements: &mut Vec<E>,
-    renderer: &mut GlesRenderer,
+    renderer: &mut R,
     scale: Scale<f64>,
     output_pos: Point<i32, Logical>,
     placement: &PopupPlacement,
@@ -1314,15 +1316,14 @@ fn push_popup<
         placement.location.x - output_pos.x,
         placement.location.y - output_pos.y,
     ));
-    let render_elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-        render_elements_from_surface_tree(
-            renderer,
-            &placement.surface,
-            render_loc.to_physical_precise_round(scale),
-            scale,
-            1.0,
-            Kind::Unspecified,
-        );
+    let render_elements: Vec<WaylandSurfaceRenderElement<R>> = render_elements_from_surface_tree(
+        renderer,
+        &placement.surface,
+        render_loc.to_physical_precise_round(scale),
+        scale,
+        1.0,
+        Kind::Unspecified,
+    );
     elements.extend(render_elements.into_iter().map(E::from));
 
     let mut geometry = placement.geometry;
@@ -1459,7 +1460,7 @@ fn collect_screencopy_elements_for_output(
     output: &Output,
     cursor_texture_cache: &CursorTextureCache,
     include_cursor: bool,
-) -> Vec<EwmRenderElement> {
+) -> Vec<EwmRenderElement<GlesRenderer>> {
     let (mut content, cursor) = collect_render_elements_for_output(
         ewm,
         renderer,
@@ -1473,9 +1474,9 @@ fn collect_screencopy_elements_for_output(
 }
 
 fn relocate_screencopy_elements(
-    elements: &[EwmRenderElement],
+    elements: &[EwmRenderElement<GlesRenderer>],
     region_loc: Point<i32, Physical>,
-) -> Vec<RelocateRenderElement<&EwmRenderElement>> {
+) -> Vec<RelocateRenderElement<&EwmRenderElement<GlesRenderer>>> {
     elements
         .iter()
         .map(|element| {

@@ -3,12 +3,11 @@
 
 use std::time::Duration;
 
-use smithay::backend::renderer::gles::GlesTexture;
 use smithay::utils::{Logical, Point};
 
 use crate::animation::{Animation, Clock};
 use crate::layout::snapshot::Snapshot;
-use crate::render_helpers::texture::TextureRenderElement;
+use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 
 pub const CLOSE_ANIM_DURATION: Duration = Duration::from_millis(150);
 
@@ -38,7 +37,7 @@ impl Closing {
     }
 
     /// `origin` is where the frame origin lands on the output.
-    pub fn render(&self, origin: Point<f64, Logical>) -> TextureRenderElement<GlesTexture> {
+    pub fn render(&self, origin: Point<f64, Logical>) -> PrimaryGpuTextureRenderElement {
         self.snapshot.render(origin, 1. - self.anim.value() as f32)
     }
 }

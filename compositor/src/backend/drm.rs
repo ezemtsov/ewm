@@ -53,9 +53,9 @@ use smithay::{
         egl::{EGLDevice, EGLDisplay},
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{
-            ImportDma, ImportEgl,
+            ImportDma, ImportEgl, RendererSuper,
             gles::GlesRenderer,
-            multigpu::{GpuManager, gbm::GbmGlesBackend},
+            multigpu::{GpuManager, MultiFrame, MultiRenderer, gbm::GbmGlesBackend},
         },
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
         udev::{UdevBackend, UdevEvent, primary_gpu},
@@ -523,6 +523,25 @@ fn build_surface_dmabuf_feedback(
 
     Ok(SurfaceDmabufFeedback { render, scanout })
 }
+
+/// Renders on the primary GPU and copies to the output's GPU when they differ.
+pub type TtyRenderer<'render> = MultiRenderer<
+    'render,
+    'render,
+    GbmGlesBackend<GlesRenderer, DrmDeviceFd>,
+    GbmGlesBackend<GlesRenderer, DrmDeviceFd>,
+>;
+
+pub type TtyFrame<'render, 'frame, 'buffer> = MultiFrame<
+    'render,
+    'render,
+    'frame,
+    'buffer,
+    GbmGlesBackend<GlesRenderer, DrmDeviceFd>,
+    GbmGlesBackend<GlesRenderer, DrmDeviceFd>,
+>;
+
+pub type TtyRendererError<'render> = <TtyRenderer<'render> as RendererSuper>::Error;
 
 /// Data passed through `queue_frame()` -> `frame_submitted()` for presentation feedback.
 type FrameData = (OutputPresentationFeedback, Duration);
@@ -1391,7 +1410,7 @@ impl DrmBackendState {
         let Some((node, crtc)) = self.find_output_device(output) else {
             return super::RenderResult::Skipped;
         };
-        let Some(device) = self.devices.get(&node) else {
+        let Some(device) = self.devices.get_mut(&node) else {
             return super::RenderResult::Skipped;
         };
 
@@ -1401,26 +1420,33 @@ impl DrmBackendState {
             return super::RenderResult::Skipped;
         }
 
-        let render_node = device.render_node;
-
-        // Get a renderer for the GPU that owns this output.
+        let Some(surface) = device.surfaces.get_mut(&crtc) else {
+            return super::RenderResult::Skipped;
+        };
+        let Some(primary_render_node) = self.primary_render_node else {
+            return super::RenderResult::Skipped;
+        };
         let Some(gpu_manager) = &mut self.gpu_manager else {
             return super::RenderResult::Skipped;
         };
 
-        let Ok(mut renderer) = gpu_manager.single_renderer(&render_node) else {
-            warn!(
-                "Failed to get renderer from GPU manager for {:?}",
-                render_node
-            );
-            return super::RenderResult::Skipped;
+        let mut renderer = match gpu_manager.renderer(
+            &primary_render_node,
+            &device.render_node,
+            surface.compositor.format(),
+        ) {
+            Ok(renderer) => renderer,
+            Err(err) => {
+                warn!("error creating renderer for primary GPU: {err:?}");
+                return super::RenderResult::Skipped;
+            }
         };
 
         // Collect render elements for this specific output
         ewm.update_render_elements(output);
         let (mut content, cursor) = collect_render_elements_for_output(
             ewm,
-            renderer.as_mut(),
+            &mut renderer,
             &self.cursor_texture_cache,
             output,
             true,
@@ -1433,13 +1459,6 @@ impl DrmBackendState {
         let flags =
             FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY | FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT;
 
-        // Render the frame
-        let Some(device) = self.devices.get_mut(&node) else {
-            return super::RenderResult::Skipped;
-        };
-        let Some(surface) = device.surfaces.get_mut(&crtc) else {
-            return super::RenderResult::Skipped;
-        };
         // One fade step per redraw.
         if let Some(ctm_props) = &mut surface.ctm_props
             && let Err(err) = ctm_props.set_sepia(&device.drm, ewm.sepia_amount())
@@ -1448,7 +1467,7 @@ impl DrmBackendState {
         }
 
         let render_result = surface.compositor.render_frame::<_, _>(
-            renderer.as_mut(),
+            &mut renderer,
             &elements,
             [0.1, 0.1, 0.1, 1.0], // Dark gray background
             flags,

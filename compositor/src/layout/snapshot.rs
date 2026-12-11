@@ -8,6 +8,7 @@ use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::utils::{Logical, Point, Scale, Size, Transform};
 use tracing::warn;
 
+use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::render_to_encompassing_texture;
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
 
@@ -59,14 +60,14 @@ impl Snapshot {
         &self,
         location: Point<f64, Logical>,
         alpha: f32,
-    ) -> TextureRenderElement<GlesTexture> {
-        TextureRenderElement::from_texture_buffer(
+    ) -> PrimaryGpuTextureRenderElement {
+        PrimaryGpuTextureRenderElement(TextureRenderElement::from_texture_buffer(
             self.buffer.clone(),
             location + self.buffer_offset,
             alpha,
             None,
             None,
             Kind::Unspecified,
-        )
+        ))
     }
 }

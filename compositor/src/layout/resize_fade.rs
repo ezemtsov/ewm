@@ -1,14 +1,13 @@
 //! The buffer answering a resize, or a layout refitting a view, fading in over the old contents
 //! where they were, on one spring curve.
 
-use smithay::backend::renderer::gles::GlesTexture;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use crate::LayoutEntryId;
 use crate::animation::{Animation, Clock, SpringParams};
 use crate::layout::snapshot::Snapshot;
-use crate::render_helpers::texture::TextureRenderElement;
+use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 
 /// Brisk, as Emacs's borders already sit where the view is going.
 pub(super) fn fade_animation(clock: Clock) -> Animation {
@@ -56,7 +55,7 @@ impl ResizeFade {
         &self,
         location: Point<f64, Logical>,
         alpha: f32,
-    ) -> TextureRenderElement<GlesTexture> {
+    ) -> PrimaryGpuTextureRenderElement {
         self.snapshot.render(location, alpha)
     }
 }

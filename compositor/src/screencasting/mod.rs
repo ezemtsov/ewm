@@ -343,7 +343,7 @@ impl Ewm {
         geometry: &LayoutEntryCastGeometry<'_>,
         output_scale: Scale<f64>,
         entry_size: Size<i32, Physical>,
-    ) -> Vec<EwmRenderElement> {
+    ) -> Vec<EwmRenderElement<GlesRenderer>> {
         let Some(frame_window) = self.window(geometry.frame_surface_id) else {
             return Vec::new();
         };
@@ -385,7 +385,7 @@ impl Ewm {
         geometry: &LayoutEntryCastGeometry<'_>,
         output_scale: Scale<f64>,
         entry_size: Size<i32, Physical>,
-    ) -> Vec<EwmRenderElement> {
+    ) -> Vec<EwmRenderElement<GlesRenderer>> {
         if let Some(surface) = geometry
             .entry
             .surface_id()
@@ -431,12 +431,12 @@ impl Ewm {
         geometry: &LayoutEntryCastGeometry<'_>,
         output_scale: Scale<f64>,
         include_cursor: bool,
-    ) -> (Vec<EwmRenderElement>, Point<i32, Physical>) {
+    ) -> (Vec<EwmRenderElement<GlesRenderer>>, Point<i32, Physical>) {
         if !include_cursor {
             return (Vec::new(), Point::default());
         }
 
-        let mut cursor_elements: Vec<EwmRenderElement> = Vec::new();
+        let mut cursor_elements: Vec<EwmRenderElement<GlesRenderer>> = Vec::new();
         let mut cursor_location = Point::<i32, Physical>::from((0, 0));
 
         let (px, py) = self.cursor_location();
@@ -566,9 +566,8 @@ impl Ewm {
         target_frame_time: Duration,
     ) {
         let mut casts = std::mem::take(&mut self.casting.casts);
-        let mut elements_with_cursor: Option<(Vec<EwmRenderElement>, Vec<EwmRenderElement>)> = None;
-        let mut elements_without_cursor: Option<(Vec<EwmRenderElement>, Vec<EwmRenderElement>)> =
-            None;
+        let mut elements_with_cursor = None;
+        let mut elements_without_cursor = None;
 
         for cast in casts.iter_mut() {
             if !cast.is_active() {

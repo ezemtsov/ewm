@@ -20,6 +20,8 @@ pub mod background_effect;
 pub mod blur;
 pub mod floating_shadow;
 pub mod framebuffer_effect;
+pub mod primary_gpu_texture;
+pub mod render_elements;
 pub mod renderer;
 pub mod shaders;
 pub mod shadow;

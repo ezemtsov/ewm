@@ -10,8 +10,9 @@ use smithay::gpu_span_location;
 use smithay::utils::user_data::UserDataMap;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size};
 
-use super::renderer::EwmRenderer;
+use super::renderer::{AsGlesFrame, EwmRenderer};
 use super::shaders::{Shaders, mat3_uniform};
+use crate::backend::drm::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::shadow_style::{Color, CornerRadius};
 
 /// Renders a rounded rectangle shadow.
@@ -252,5 +253,21 @@ impl RenderElement<GlesRenderer> for ShadowRenderElement {
 
     fn underlying_storage(&self, _renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
         None
+    }
+}
+
+impl<'render> RenderElement<TtyRenderer<'render>> for ShadowRenderElement {
+    fn draw(
+        &self,
+        frame: &mut TtyFrame<'_, '_, '_>,
+        src: Rectangle<f64, Buffer>,
+        dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
+        opaque_regions: &[Rectangle<i32, Physical>],
+        cache: Option<&UserDataMap>,
+    ) -> Result<(), TtyRendererError<'render>> {
+        let frame = frame.as_gles_frame();
+        RenderElement::<GlesRenderer>::draw(self, frame, src, dst, damage, opaque_regions, cache)?;
+        Ok(())
     }
 }
