@@ -42,6 +42,7 @@ use smithay::{
     backend::{
         allocator::{
             Modifier,
+            dmabuf::Dmabuf,
             format::FormatSet,
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
@@ -1031,6 +1032,32 @@ impl DrmBackendState {
         };
         // Early import for DMA-BUF surfaces (errors are expected for SHM surfaces).
         let _ = gpu_manager.early_import(render_node, surface);
+    }
+
+    pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
+        let (Some(gpu_manager), Some(primary_render_node)) =
+            (&mut self.gpu_manager, self.primary_render_node)
+        else {
+            return false;
+        };
+        let mut renderer = match gpu_manager.single_renderer(&primary_render_node) {
+            Ok(renderer) => renderer,
+            Err(err) => {
+                debug!("error creating renderer for primary GPU: {err:?}");
+                return false;
+            }
+        };
+
+        match renderer.import_dmabuf(dmabuf, None) {
+            Ok(_texture) => {
+                dmabuf.set_node(Some(primary_render_node));
+                true
+            }
+            Err(err) => {
+                debug!("error importing dmabuf: {err:?}");
+                false
+            }
+        }
     }
 
     /// Handle session pause (VT switch away)

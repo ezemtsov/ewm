@@ -26,6 +26,7 @@ use std::time::Duration;
 
 pub use drm::DrmBackendState;
 pub use headless::HeadlessBackend;
+use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::output::{Mode, Output, Scale};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::Transform;
@@ -298,6 +299,13 @@ impl Backend {
         match self {
             Backend::Drm(_) => drm::import_activation_environment(env_vars),
             Backend::Headless(_) => {}
+        }
+    }
+
+    pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
+        match self {
+            Backend::Drm(drm) => drm.import_dmabuf(dmabuf),
+            Backend::Headless(_) => false,
         }
     }
 
