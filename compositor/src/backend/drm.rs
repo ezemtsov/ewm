@@ -878,7 +878,8 @@ struct DrmPendingInit {
 /// See https://github.com/Smithay/smithay/issues/1102
 struct DrmDeviceState {
     node: DrmNode,
-    render_node: DrmNode,
+    /// None when the device cannot render, its outputs then render on the primary GPU.
+    render_node: Option<DrmNode>,
     drm_scanner: DrmScanner,
     surfaces: HashMap<crtc::Handle, OutputSurface>,
     notifier_token: RegistrationToken,
@@ -980,7 +981,7 @@ impl DrmBackendState {
         let device = self
             .devices
             .values()
-            .find(|d| Some(d.render_node) == self.primary_render_node);
+            .find(|d| d.render_node == self.primary_render_node);
         let device = device.or_else(|| self.primary_node.and_then(|node| self.devices.get(&node)));
 
         Some(device?.gbm.clone())
@@ -1459,7 +1460,7 @@ impl DrmBackendState {
 
         let mut renderer = match gpu_manager.renderer(
             &primary_render_node,
-            &device.render_node,
+            &device.render_node.unwrap_or(primary_render_node),
             surface.compositor.format(),
         ) {
             Ok(renderer) => renderer,
@@ -2063,20 +2064,27 @@ impl DrmBackendState {
         let gbm_flags = GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT;
         let allocator = GbmAllocator::new(device.gbm.clone(), gbm_flags);
 
-        // Get render formats from the GPU manager for the GPU that owns this output.
+        // Get render formats from the GPU that renders this output.
         let gpu_manager = self
             .gpu_manager
             .as_mut()
             .context("GPU manager not initialized")?;
+        let primary_render_node = self
+            .primary_render_node
+            .context("Primary render node not initialized")?;
+        let render_node = device.render_node.unwrap_or(primary_render_node);
         let render_formats: FormatSet = {
-            let renderer = gpu_manager.single_renderer(&device.render_node)?;
+            let renderer = gpu_manager.single_renderer(&render_node)?;
             let raw_render_formats = renderer.as_ref().egl_context().dmabuf_render_formats();
 
-            // Filter out problematic modifiers.
+            // Filter out problematic modifiers, display-only devices take linear buffers only.
             raw_render_formats
                 .iter()
                 .copied()
                 .filter(|format| {
+                    if device.render_node.is_none() {
+                        return format.modifier == Modifier::Linear;
+                    }
                     !matches!(
                         format.modifier,
                         Modifier::I915_y_tiled_ccs
@@ -2086,10 +2094,7 @@ impl DrmBackendState {
                 })
                 .collect()
         };
-        let primary_render_node = self
-            .primary_render_node
-            .context("Primary render node not initialized")?;
-        let primary_formats = if primary_render_node == device.render_node {
+        let primary_formats = if primary_render_node == render_node {
             render_formats.clone()
         } else {
             gpu_manager
@@ -2169,7 +2174,7 @@ impl DrmBackendState {
             &compositor,
             primary_formats,
             primary_render_node,
-            Some(device.render_node),
+            device.render_node,
             node,
         ) {
             Ok(feedback) => Some(feedback),
@@ -2532,33 +2537,48 @@ impl DrmBackendState {
             warn!("Failed to activate DRM device {:?}: {:?}", node, err);
         }
 
-        let egl_display = unsafe { EGLDisplay::new(gbm.clone())? };
-        let egl_device = EGLDevice::device_for_display(&egl_display)?;
-        if egl_device.is_software() {
-            bail!("software EGL renderers are skipped");
-        }
-        let render_node = egl_device.try_get_render_node()?.unwrap_or(node);
-        info!("DRM device {:?} uses render node {:?}", node, render_node);
+        let mut try_initialize_gpu = || {
+            let egl_display = unsafe { EGLDisplay::new(gbm.clone())? };
+            let egl_device = EGLDevice::device_for_display(&egl_display)?;
+            ensure!(
+                !egl_device.is_software(),
+                "software EGL renderers are skipped"
+            );
+            let render_node = egl_device
+                .try_get_render_node()
+                .ok()
+                .flatten()
+                .unwrap_or(node);
 
-        // A display-only device has no render node, so the startup probe fell
-        // back to the primary node, which cannot render.
-        if self.primary_render_node == Some(node) {
-            self.primary_render_node = Some(render_node);
-        }
+            self.gpu_manager
+                .as_mut()
+                .context("GPU manager not initialized")?
+                .as_mut()
+                .add_node(render_node, gbm.clone())
+                .context("error adding render node to GPU manager")?;
+            anyhow::Ok(render_node)
+        };
+        let render_node = match try_initialize_gpu() {
+            Ok(render_node) => {
+                info!("DRM device {:?} uses render node {:?}", node, render_node);
+                // When udev lists no render node, the startup probe fell back to the
+                // primary node, which cannot render.
+                if self.primary_render_node == Some(node) {
+                    self.primary_render_node = Some(render_node);
+                }
+                Some(render_node)
+            }
+            Err(err) => {
+                debug!("failed to initialize renderer, falling back to primary gpu: {err:?}");
+                None
+            }
+        };
 
-        let gpu_manager = self
-            .gpu_manager
-            .as_mut()
-            .context("GPU manager not initialized")?;
-        let render_node_already_added = self
-            .devices
-            .values()
-            .any(|device| device.render_node == render_node);
-        if !render_node_already_added {
-            gpu_manager.as_mut().add_node(render_node, gbm.clone())?;
-        }
-
-        if self.primary_render_node == Some(render_node) && self.dmabuf_global.is_none() {
+        if let Some(render_node) = render_node
+            && self.primary_render_node == Some(render_node)
+            && self.dmabuf_global.is_none()
+            && let Some(gpu_manager) = &mut self.gpu_manager
+        {
             let display_handle = self
                 .display_handle
                 .as_ref()
@@ -2708,12 +2728,13 @@ impl DrmBackendState {
             handle.remove(device.notifier_token);
         }
 
-        if let Some(gpu_manager) = &mut self.gpu_manager {
-            let render_node = device.render_node;
+        if let Some(gpu_manager) = &mut self.gpu_manager
+            && let Some(render_node) = device.render_node
+        {
             let was_last = !self
                 .devices
                 .values()
-                .any(|other| other.render_node == render_node);
+                .any(|other| other.render_node == Some(render_node));
             if was_last {
                 if self.primary_render_node == Some(render_node) {
                     debug!("destroying the primary renderer");
