@@ -21,19 +21,21 @@
   wayland,
   wayland-protocols,
   libxkbcommon,
+  libgbm,
+  libdrm,
   release ? "31",
 }:
 let
   source = {
     "31" = {
       version = "31.2";
-      rev = "87797d38aa4128481dd2495a5e9a5b3b248555ca";
-      hash = "sha256-pnPa9CAv+u4PzG+ZCJQo0AOZAiQ4G5SXoTtpZfDoyBE=";
+      rev = "fa67b70dcc68471587b3d3b2e7e1baf0458e4bbc";
+      hash = "sha256-ghVXazgKZaxpvC9jHIl7XaKeJ+YgpoB74r22Zumb30U=";
     };
     "32" = {
       version = "32.0.50";
-      rev = "2ca37d5850442ad28331ab6f6373e887b36d1416";
-      hash = "sha256-SmSIQrPmIY+4GMMJrS6TGwYXKp2bJxc1HkA5fyElT9A=";
+      rev = "634a780b39ef80c866a49ef74967952e85dd8620";
+      hash = "sha256-jvB9TAjGwokRF7ZFGCrJyuEYQbvKuS/rX/URavgaB2g=";
     };
   }.${release};
 in
@@ -89,6 +91,8 @@ in
     wayland
     wayland-protocols
     libxkbcommon
+    libgbm
+    libdrm
   ];
 
   nativeBuildInputs = old.nativeBuildInputs ++ [ autoconf automake wayland-scanner ];
