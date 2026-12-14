@@ -118,10 +118,7 @@ mod tests {
     fn emulate_keys(key: u32) -> Vec<ChordSpec> {
         vec![ChordSpec {
             key: KeyName::Code(200 + key),
-            ctrl: false,
-            alt: false,
-            shift: false,
-            logo: false,
+            mods: Default::default(),
         }]
     }
 

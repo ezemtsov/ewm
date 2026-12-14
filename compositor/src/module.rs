@@ -61,7 +61,7 @@ pub use crate::utils::reply::Reply;
 use crate::utils::reply::{ReplyError, reply_channel};
 use crate::{
     Event, FocusId, FocusSource, InterceptDispatch, InterceptedKey, LayoutEntry, LayoutEntryId,
-    Notify, State, Trigger, tracy_span,
+    Modifiers, Notify, State, Trigger, tracy_span,
 };
 
 // Shared State (read by Emacs, written by compositor)
@@ -1513,13 +1513,7 @@ pub(crate) struct KeySpec {
     key: KeyName,
     description: Option<String>,
     #[serde(default)]
-    ctrl: bool,
-    #[serde(default)]
-    alt: bool,
-    #[serde(default)]
-    shift: bool,
-    #[serde(rename = "super", default)]
-    logo: bool,
+    mods: Modifiers,
     #[serde(default)]
     fullscreen: bool,
     dispatch: InterceptDispatch,
@@ -1534,13 +1528,7 @@ pub(crate) struct KeySpec {
 pub struct ChordSpec {
     pub key: KeyName,
     #[serde(default)]
-    pub ctrl: bool,
-    #[serde(default)]
-    pub alt: bool,
-    #[serde(default)]
-    pub shift: bool,
-    #[serde(rename = "super", default)]
-    pub logo: bool,
+    pub mods: Modifiers,
 }
 
 impl KeySpec {
@@ -1554,10 +1542,7 @@ impl KeySpec {
         Some(InterceptedKey {
             trigger,
             key: self.description.unwrap_or_else(|| self.key.description()),
-            ctrl: self.ctrl,
-            alt: self.alt,
-            shift: self.shift,
-            logo: self.logo,
+            mods: self.mods,
             allow_fullscreen: self.fullscreen,
             dispatch: self.dispatch,
             repeat: self.repeat,

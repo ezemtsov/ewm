@@ -4,7 +4,8 @@ use ewm_core::input::KeyboardAction;
 use ewm_core::layout::strip::Frame;
 use ewm_core::testing::{ClientEvent, Fixture, TestClient, Toplevel, nz};
 use ewm_core::{
-    FocusSource, InterceptDispatch, InterceptedKey, LayoutEntry, LayoutEntryId, Notify, Trigger,
+    FocusSource, InterceptDispatch, InterceptedKey, LayoutEntry, LayoutEntryId, Modifiers, Notify,
+    Trigger,
 };
 use smithay::input::keyboard::keysyms;
 use smithay::utils::Size;
@@ -76,14 +77,11 @@ fn frame_with_entry(
     }
 }
 
-fn intercepted((key, keysym, ctrl, alt, allow_fullscreen): Binding) -> InterceptedKey {
+fn intercepted((key, keysym, control, meta, allow_fullscreen): Binding) -> InterceptedKey {
     InterceptedKey {
         trigger: Trigger::Keysym(keysym),
         key: key.to_string(),
-        ctrl,
-        alt,
-        shift: false,
-        logo: false,
+        mods: Modifiers([control, meta, false, false, false, false]),
         allow_fullscreen,
         dispatch: InterceptDispatch::Keyboard,
         repeat: false,

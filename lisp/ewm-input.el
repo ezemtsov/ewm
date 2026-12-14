@@ -522,18 +522,16 @@ Nil for both means the focused surface. Waits while Emacs holds the keyboard."
   (cdr (assq event (ewm--mode-map-entries))))
 
 (defun ewm--event-key-spec (event)
-  "Return a (:key VALUE modifier-flags) plist for EVENT, or nil.
-VALUE is the ASCII code or special-key name; flags are t or nil."
+  "Return a (:key VALUE :mods MODIFIERS) plist for EVENT, or nil.
+VALUE is the ASCII code or special-key name, MODIFIERS a list of symbols."
   (let* ((mods (event-modifiers event))
          (base (event-basic-type event))
          (key-value (cond ((integerp base) base)
                           ((symbolp base) (symbol-name base)))))
     (when key-value
       (list :key key-value
-            :ctrl (and (memq 'control mods) t)
-            :alt (and (memq 'meta mods) t)
-            :shift (and (memq 'shift mods) t)
-            :super (and (memq 'super mods) t)))))
+            :mods (seq-intersection
+                   mods '(control meta shift super hyper alt))))))
 
 (defun ewm--key-event (key)
   "Return the event KEY names, an integer or a one-key description, else nil."

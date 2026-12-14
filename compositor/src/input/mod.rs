@@ -90,8 +90,8 @@ use crate::im::TextInputProvider;
 use crate::im::repeat::{HeldKeyOwner, InterceptRepeat};
 use crate::module::ChordSpec;
 use crate::{
-    Action, FocusSource, InterceptDispatch, InterceptedKey, Notify, State, SurfaceHit, Trigger,
-    module, tracy_span,
+    Action, FocusSource, InterceptDispatch, InterceptedKey, Modifier, Modifiers, Notify, State,
+    SurfaceHit, Trigger, module, tracy_span,
 };
 
 /// Where a key goes, as `classify_key` decides it. The caller forwards accordingly.
@@ -135,7 +135,7 @@ pub struct KeyInput<'a> {
     pub keysym_raw: u32,
     /// Keysym after XKB applied the current modifiers.
     pub modified: Keysym,
-    pub mods: &'a ModifiersState,
+    pub mods: &'a Modifiers,
     /// The key is itself a modifier: pressing it changed `mods`.
     pub changes_modifiers: bool,
 }
@@ -188,7 +188,7 @@ pub enum Swipe {
     /// The compositor's, direction still undecided.
     Deadzone {
         fingers: u32,
-        mods: ModifiersState,
+        mods: Modifiers,
         dx: f64,
         dy: f64,
     },
@@ -301,7 +301,7 @@ pub fn classify_swipe(
     scope: Scope,
     fingers: u32,
     direction: Direction,
-    mods: &ModifiersState,
+    mods: &Modifiers,
 ) -> SwipeAction {
     let trigger = Trigger::Swipe { fingers, direction };
     let matches = |ik: &InterceptedKey| ik.matches_trigger(trigger, mods);
@@ -324,7 +324,7 @@ pub fn classify_scroll(
     bindings: &[InterceptedKey],
     scope: Scope,
     direction: Direction,
-    mods: &ModifiersState,
+    mods: &Modifiers,
 ) -> Option<Bound> {
     let trigger = Trigger::Scroll { direction };
     let matches = |ik: &InterceptedKey| ik.matches_trigger(trigger, mods);
@@ -539,6 +539,12 @@ impl State {
             }
             HeldKeyOwner::TextInput => KeyboardAction::TextInputIntercepted,
         })
+    }
+
+    /// The modifiers Emacs would read off the keyboard now.
+    fn emacs_modifiers(&mut self) -> Modifiers {
+        let keyboard = self.ewm.keyboard.clone();
+        keyboard.with_xkb_state(self, |context| Modifiers::held(context.xkb()))
     }
 
     /// Advertise `modifiers` to the focus without touching the keyboard's own state.
@@ -819,7 +825,7 @@ impl State {
                         is_press,
                         keysym_raw,
                         modified,
-                        mods,
+                        mods: &Modifiers::held(handle.xkb()),
                         changes_modifiers: mods_before != *mods,
                     },
                 )
@@ -1183,8 +1189,7 @@ impl State {
             return false;
         }
 
-        let mods = self.ewm.keyboard.modifier_state();
-        if !mods.logo {
+        if !self.emacs_modifiers().has(Modifier::Super) {
             return false;
         }
 
@@ -1345,7 +1350,7 @@ impl State {
 
     /// Run the scroll bindings once per tick of `amounts`, false when the held modifiers bind none.
     fn scroll_bindings_tick(&mut self, source: AxisSource, amounts: [Option<f64>; 2]) -> bool {
-        let mods = self.ewm.keyboard.modifier_state();
+        let mods = self.emacs_modifiers();
         let scope = self.pointer_scope();
         let bindings = module::intercepted_keys().read().unwrap();
         let bound = |direction| classify_scroll(&bindings, scope, direction, &mods);
@@ -1395,7 +1400,7 @@ impl State {
         let fingers = event.fingers();
         // Under the lock every swipe is the lock surface's, as every key is.
         if !self.ewm.is_locked() {
-            let mods = self.ewm.keyboard.modifier_state();
+            let mods = self.emacs_modifiers();
             let scope = self.pointer_scope();
             let bindings = module::intercepted_keys().read().unwrap();
             let taken = Direction::ALL.into_iter().any(|direction| {
@@ -2150,10 +2155,10 @@ pub fn classify_key(
             surface_id,
             keysym: keysym_raw,
             utf8,
-            ctrl: mods.ctrl,
-            alt: mods.alt,
-            shift: mods.shift,
-            logo: mods.logo,
+            ctrl: mods.has(Modifier::Control),
+            alt: mods.has(Modifier::Meta),
+            shift: mods.has(Modifier::Shift),
+            logo: mods.has(Modifier::Super),
         };
     }
 
@@ -2470,8 +2475,13 @@ impl State {
                     warn!(keysym = ?key.key.keysym(), "no keycode for emulate key in layout");
                     continue;
                 };
-                let mods = (key.ctrl, key.alt, key.shift, key.logo);
-                self.tap_key(code.raw(), mods);
+                let mods = key.mods;
+                if mods.has(Modifier::Hyper) || mods.has(Modifier::Alt) {
+                    warn!(?mods, "cannot press hyper or alt for an emulated key");
+                    continue;
+                }
+                let [control, meta, shift, super_, ..] = mods.0;
+                self.tap_key(code.raw(), (control, meta, shift, super_));
             }
         }
     }

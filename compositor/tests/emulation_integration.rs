@@ -23,6 +23,7 @@ const KEY_W: u32 = 17 + 8;
 const KEY_Y: u32 = 21 + 8;
 const KEY_LEFTCTRL: u32 = 29 + 8;
 const KEY_A: u32 = 30 + 8;
+const KEY_CAPSLOCK: u32 = 58 + 8;
 const KEY_N: u32 = 49 + 8;
 const KEY_LEFTALT: u32 = 56 + 8;
 const KEY_HOME: u32 = 102 + 8;
@@ -317,4 +318,32 @@ fn command_sequence_sends_its_key_after_capture_ends() {
     );
     let wire = only(h.send_lisp(&config), APP0);
     assert_eq!(wire, tapped(h.ctrl, KEY_A, 0));
+}
+
+/// A binding under hyper takes its key only with Hyper held, the bare key staying the
+/// client's, on a keymap whose Caps Lock is a Hyper key.
+#[test]
+fn hyper_bindings_leave_the_bare_key_to_the_client() {
+    const HYPER_KEYMAP: &str =
+        r#"(setopt ewm-input-config '((keyboard :xkb-layouts "us" :xkb-options "caps:hyper")))"#;
+    let mut h = Harness::new();
+    h.fix.configure_lisp(&format!(
+        r#"{HYPER_KEYMAP} (keymap-set ewm-mode-map "H-n" #'next-line)"#
+    ));
+    // The clients are told of the new keymap first.
+    h.wires();
+    h.mask(KEY_CAPSLOCK);
+    assert_eq!(h.fix.keyboard_key(KEY_N, true), Forward);
+    assert_eq!(h.fix.keyboard_key(KEY_N, false), Forward);
+    assert_eq!(only(h.wires(), APP0), [down(KEY_N), up(KEY_N)]);
+
+    h.fix.enable_event_capture();
+    assert!(h.tap(KEY_CAPSLOCK, KEY_N, Bound).is_empty());
+    let events = h.fix.drain_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::InterceptedCommand { key } if key == "H-n")),
+        "H-n not handed to Emacs: {events:?}"
+    );
 }

@@ -7,9 +7,11 @@ use ewm_core::input::{
     classify_scroll, classify_swipe,
 };
 use ewm_core::testing::proptest_cases;
-use ewm_core::{Action, ChordSpec, InterceptDispatch, InterceptedKey, KeyName, Trigger};
+use ewm_core::{
+    Action, ChordSpec, InterceptDispatch, InterceptedKey, KeyName, Modifier, Modifiers, Trigger,
+};
 use proptest::prelude::*;
-use smithay::input::keyboard::{Keysym, ModifiersState, keysyms};
+use smithay::input::keyboard::{Keysym, keysyms};
 
 /// Keysyms outside the `KEY_A..=KEY_Z` uppercase-fold range and the VT range, so
 /// a raw keysym match needs exact modifiers and never decodes as a VT switch.
@@ -32,14 +34,11 @@ const SAFE_KEYSYMS: &[u32] = &[
 struct Build(InterceptedKey);
 
 impl Build {
-    fn trigger(trigger: Trigger, mods: &ModifiersState) -> Self {
+    fn trigger(trigger: Trigger, mods: &Modifiers) -> Self {
         Build(InterceptedKey {
             trigger,
             key: String::from("key"),
-            ctrl: mods.ctrl,
-            alt: mods.alt,
-            shift: mods.shift,
-            logo: mods.logo,
+            mods: *mods,
             allow_fullscreen: false,
             dispatch: InterceptDispatch::Keyboard,
             repeat: false,
@@ -47,7 +46,7 @@ impl Build {
         })
     }
 
-    fn keysym(sym: u32, mods: &ModifiersState) -> Self {
+    fn keysym(sym: u32, mods: &Modifiers) -> Self {
         Self::trigger(Trigger::Keysym(sym), mods)
     }
 
@@ -87,7 +86,7 @@ struct InputSeed {
     is_press: bool,
     keysym_raw: u32,
     modified_raw: u32,
-    mods: ModifiersState,
+    mods: Modifiers,
     changes_modifiers: bool,
 }
 
@@ -104,7 +103,7 @@ impl InputSeed {
 }
 
 /// A press on `sym` under `mods`, which `matches` a binding on the same key.
-fn press(sym: u32, mods: &ModifiersState) -> InputSeed {
+fn press(sym: u32, mods: &Modifiers) -> InputSeed {
     InputSeed {
         is_press: true,
         keysym_raw: sym,
@@ -118,16 +117,8 @@ fn arb_safe_keysym() -> impl Strategy<Value = u32> {
     prop::sample::select(SAFE_KEYSYMS)
 }
 
-fn arb_mods() -> impl Strategy<Value = ModifiersState> {
-    (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
-        |(ctrl, alt, shift, logo)| ModifiersState {
-            ctrl,
-            alt,
-            shift,
-            logo,
-            ..Default::default()
-        },
-    )
+fn arb_mods() -> impl Strategy<Value = Modifiers> {
+    any::<[bool; 6]>().prop_map(Modifiers)
 }
 
 fn arb_surface() -> impl Strategy<Value = Option<u64>> {
@@ -157,10 +148,7 @@ fn arb_chords() -> impl Strategy<Value = Vec<ChordSpec>> {
     )
         .prop_map(|(name, mods)| ChordSpec {
             key: KeyName::Name(name.to_owned()),
-            ctrl: mods.ctrl,
-            alt: mods.alt,
-            shift: mods.shift,
-            logo: mods.logo,
+            mods,
         });
     prop::collection::vec(chord, 1..4)
 }
@@ -222,10 +210,7 @@ fn arb_binding_and_other_input() -> impl Strategy<Value = (InterceptedKey, Input
 fn matches_punctuation_on_modified() {
     // Shift+`;` becomes `colon` after XKB. Emacs encodes the character directly,
     // so a binding on `colon` matches on the modified keysym, shift aside.
-    let mods = ModifiersState {
-        shift: true,
-        ..Default::default()
-    };
+    let mods = vec![Modifier::Shift].into();
     let ik = Build::keysym(keysyms::KEY_colon, &mods).build();
     assert!(ik.matches(keysyms::KEY_semicolon, keysyms::KEY_colon, &mods));
     // The raw keysym alone does not match.
@@ -239,7 +224,7 @@ fn matches_punctuation_on_modified() {
 fn release_on_vt_keysym_forwards() {
     // The press gate precedes the VT decode: a release on an XF86Switch_VT keysym
     // forwards, never switches VT.
-    let mods = ModifiersState::default();
+    let mods = Modifiers::default();
     let mut seed = press(keysyms::KEY_XF86Switch_VT_2, &mods);
     seed.is_press = false;
     let action = classify_key(&[], KeyRouting::default(), seed.as_input());
@@ -593,10 +578,10 @@ proptest! {
                 surface_id: a,
                 keysym,
                 utf8: text,
-                ctrl: mods.ctrl,
-                alt: mods.alt,
-                shift: mods.shift,
-                logo: mods.logo,
+                ctrl: mods.has(Modifier::Control),
+                alt: mods.has(Modifier::Meta),
+                shift: mods.has(Modifier::Shift),
+                logo: mods.has(Modifier::Super),
             }
         );
     }

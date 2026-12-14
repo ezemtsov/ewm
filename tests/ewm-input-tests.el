@@ -60,17 +60,17 @@ CALLS are newest first."
 ;;;; ewm--event-to-intercept-spec
 
 (ert-deftest ewm-input-tests/intercept-specs-carry-the-key-its-modifiers-and-flags ()
-  "A spec names the key, raises its modifiers as flags and reads the binding's flags."
+  "A spec names the key and its modifiers and reads the binding's flags."
   (let ((plain (ewm--event-to-intercept-spec ?a (list #'ewm-frame-new))))
     (should (equal (plist-get plain :key) ?a))
     (should (equal (plist-get plain :description) "a"))
     (should (equal (plist-get plain :dispatch) 'command))
-    (dolist (flag '(:ctrl :alt :shift :super :fullscreen :repeat))
+    (dolist (flag '(:mods :fullscreen :repeat))
       (should-not (plist-get plain flag))))
-  (let ((spec (ewm--event-to-intercept-spec
-               (event-convert-list '(control meta shift super ?a)))))
-    (dolist (flag '(:ctrl :alt :shift :super))
-      (should (eq (plist-get spec flag) t))))
+  (let* ((mods '(control meta shift super hyper alt))
+         (spec (ewm--event-to-intercept-spec
+                (event-convert-list (append mods '(?a))))))
+    (should (seq-set-equal-p mods (plist-get spec :mods))))
   (should (equal (plist-get (ewm--event-to-intercept-spec 'XF86AudioMute) :key)
                  "XF86AudioMute"))
   (should (eq (plist-get (ewm--event-to-intercept-spec (aref (kbd "s-<left>") 0)) :repeat) t))

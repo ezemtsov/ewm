@@ -107,7 +107,9 @@ use render_helpers::floating_shadow;
 pub use focus::{FocusSource, Notify};
 pub use handlers::{LockRenderState, LockState};
 pub use idle::{CursorHideState, IdleAction, IdleTimeoutState};
-pub use input::binding::{Action, InterceptDispatch, InterceptedKey, Trigger};
+pub use input::binding::{
+    Action, InterceptDispatch, InterceptedKey, Modifier, Modifiers, Trigger,
+};
 pub use layout::entry::{FocusId, LayoutEntry, LayoutEntryId, LayoutEntrySurface};
 pub use layout::{Layout, Monitor, Placement};
 pub use module::FramePlacement;
