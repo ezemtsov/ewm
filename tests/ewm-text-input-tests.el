@@ -133,6 +133,17 @@ reads them, and preedit is mirrored before each read as redisplay would."
   (with-current-buffer buffer
     (activate-input-method "czech-prog-2")))
 
+;;;; Key events
+
+(ert-deftest ewm-text-input-tests/a-key-becomes-the-event-emacs-names ()
+  "A key keeps its modifiers, and a character already carries its shift."
+  (should (eq (ewm-text-input--event '((utf8 . "t") (mods control super)))
+              (aref (kbd "C-s-t") 0)))
+  (should (eq (ewm-text-input--event '((utf8 . "T") (mods shift meta)))
+              (aref (kbd "M-T") 0)))
+  (should (eq (ewm-text-input--event '((keysym . #xff51) (mods shift super)))
+              (aref (kbd "S-s-<left>") 0))))
+
 (ert-deftest ewm-text-input-tests/multi-key-sequence-commits-once ()
   "The surface's quail sequence shows its keys as preedit and commits one char.
 The surface buffer's own change hook, which commits insertions when Emacs
@@ -202,7 +213,7 @@ drained abort leaves the raw queue intact so later keys still replay by keycode.
   (ewm-text-input-tests--with-state
     (let ((ewm-text-input--composing 10))
       (ewm--handle-key (ewm-text-input-tests--key #xff08))
-      (ewm--handle-key '((surface_id . 10) (utf8 . "f") (ctrl . t)))
+      (ewm--handle-key '((surface_id . 10) (utf8 . "f") (mods control)))
       (ewm--handle-key (ewm-text-input-tests--key "e"))
       ;; F1 (#xffbe) is not in the keysym table and has no utf8: unnameable.
       (ewm--handle-key (ewm-text-input-tests--key #xffbe 67))
@@ -212,7 +223,7 @@ drained abort leaves the raw queue intact so later keys still replay by keycode.
       ;; keycode; the unnameable F1 is dropped, not queued.
       (should (equal ewm-text-input--raw
                      (list (ewm-text-input-tests--key #xff08)
-                           '((surface_id . 10) (utf8 . "f") (ctrl . t))
+                           '((surface_id . 10) (utf8 . "f") (mods control))
                            (ewm-text-input-tests--key "e"))))
       (should-not ewm-text-input-tests--forwards)
       ;; An abort the method pushes back must not consume the raw queue: the
@@ -277,7 +288,7 @@ Ctrl-modified text are handed back to the compositor, never committed."
       (ewm--handle-key (ewm-text-input-tests--key "a" 38))
       (puthash 10 surface ewm--surfaces)
       (ewm--handle-key (ewm-text-input-tests--key #xff0d 36))
-      (ewm--handle-key '((surface_id . 10) (keycode . 54) (utf8 . "c") (ctrl . t)))
+      (ewm--handle-key '((surface_id . 10) (keycode . 54) (utf8 . "c") (mods control)))
       (should-not unread-command-events)
       (should-not ewm-text-input-tests--commits)
       (should (equal (reverse ewm-text-input-tests--forwards)

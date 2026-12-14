@@ -22,8 +22,9 @@
 //!    opens tokened keyboard capture for minibuffers, transients, and read-key states.
 //!
 //! 5. **Text input intercept**: When requested by Lisp and an active text-input surface matches
-//!    keyboard focus, printable keys are redirected to Emacs for input-method translation.
-//!    Stale/global intercept state must not blackhole unrelated clients.
+//!    keyboard focus, printable keys are redirected to Emacs for input-method translation, except
+//!    under hyper or alt, which no input method reads. Stale/global intercept state must not
+//!    blackhole unrelated clients.
 //!
 //! 6. **VT switching**: Ctrl+Alt+F1-F12 arrive as XF86Switch_VT_N keysyms.
 //!
@@ -108,10 +109,7 @@ pub enum KeyAction {
         surface_id: u64,
         keysym: u32,
         utf8: Option<String>,
-        ctrl: bool,
-        alt: bool,
-        shift: bool,
-        logo: bool,
+        mods: Modifiers,
     },
     /// VT switch (Ctrl+Alt+F1-F12)
     VtSwitch(i32),
@@ -857,20 +855,14 @@ impl State {
                 surface_id,
                 keysym,
                 utf8,
-                ctrl,
-                alt,
-                shift,
-                logo,
+                mods,
             } => {
                 let repeat = InterceptRepeat::TextInput(TextInputKey {
                     keycode,
                     keysym,
                     utf8,
                     surface_id,
-                    ctrl,
-                    alt,
-                    shift,
-                    logo,
+                    mods,
                 });
                 let repeats = self.key_repeats(keycode);
                 self.intercept(repeat, repeats);
@@ -2145,9 +2137,12 @@ pub fn classify_key(
         };
     }
 
+    // No input method reads a key under hyper or alt.
     if let Some(surface_id) = text_input_surface
         && !focus_on_emacs
         && !key_changes_modifiers
+        && !mods.has(Modifier::Hyper)
+        && !mods.has(Modifier::Alt)
     {
         let utf8 = xkb::keysym_to_utf8(modified);
         let utf8 = (!utf8.is_empty() && !utf8.chars().all(char::is_control)).then_some(utf8);
@@ -2155,10 +2150,7 @@ pub fn classify_key(
             surface_id,
             keysym: keysym_raw,
             utf8,
-            ctrl: mods.has(Modifier::Control),
-            alt: mods.has(Modifier::Meta),
-            shift: mods.has(Modifier::Shift),
-            logo: mods.has(Modifier::Super),
+            mods: *mods,
         };
     }
 

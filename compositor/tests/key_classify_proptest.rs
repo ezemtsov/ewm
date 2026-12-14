@@ -538,7 +538,11 @@ proptest! {
             focused_surface_id: None,
         };
         let action = classify_key(std::slice::from_ref(&ik), routing, seed.as_input());
-        let expect_text = text_input.is_some() && !focus_on_emacs && !changes_modifiers;
+        let expect_text = text_input.is_some()
+            && !focus_on_emacs
+            && !changes_modifiers
+            && !seed.mods.has(Modifier::Hyper)
+            && !seed.mods.has(Modifier::Alt);
         if expect_text {
             match &action {
                 KeyAction::TextInput { surface_id, keysym, .. } => {
@@ -552,8 +556,8 @@ proptest! {
         }
     }
 
-    /// Text input carries the key utf8 and the modifier snapshot, for a printable key
-    /// or a control key like Return, whatever modifiers are held.
+    /// Text input carries the key utf8 and the modifiers, for a printable key or a control
+    /// key like Return, under any modifiers a text key carries.
     #[test]
     fn text_input_carries_utf8(
         key in prop_oneof![
@@ -563,7 +567,7 @@ proptest! {
             }),
             Just((keysyms::KEY_Return, None)),
         ],
-        mods in arb_mods(),
+        mods in any::<[bool; 4]>().prop_map(|[c, m, s, u]| Modifiers([c, m, s, u, false, false])),
         a in any::<u64>(),
     ) {
         let (keysym, text) = key;
@@ -578,10 +582,7 @@ proptest! {
                 surface_id: a,
                 keysym,
                 utf8: text,
-                ctrl: mods.has(Modifier::Control),
-                alt: mods.has(Modifier::Meta),
-                shift: mods.has(Modifier::Shift),
-                logo: mods.has(Modifier::Super),
+                mods,
             }
         );
     }

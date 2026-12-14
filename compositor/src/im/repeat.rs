@@ -223,10 +223,7 @@ mod tests {
                                 keysym: 100 + key,
                                 utf8: Some(format!("u{key}")),
                                 surface_id: 1000 + u64::from(key),
-                                ctrl: false,
-                                alt: false,
-                                shift: false,
-                                logo: false,
+                                mods: Default::default(),
                             }),
                         );
                         if repeat_enabled {

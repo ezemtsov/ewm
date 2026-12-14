@@ -79,10 +79,9 @@ Value is (SURFACE-ID TEXT CURSOR ANCHOR); CURSOR/ANCHOR are byte offsets."
   (let ((surface-id (alist-get 'surface_id event))
         (keycode (alist-get 'keycode event)))
     (when (and (numberp surface-id) (numberp keycode))
-      (ewm-text-input-forward-key-module
-       surface-id keycode
-       (alist-get 'ctrl event) (alist-get 'alt event)
-       (alist-get 'shift event) (alist-get 'logo event)))))
+      (apply #'ewm-text-input-forward-key-module surface-id keycode
+             (mapcar (lambda (mod) (and (memq mod (alist-get 'mods event)) t))
+                     '(control meta shift super))))))
 
 (define-minor-mode ewm-text-input-mode
   "Mode-line indicator for active Wayland text-input relay."
@@ -141,10 +140,8 @@ Value is (SURFACE-ID TEXT CURSOR ANCHOR); CURSOR/ANCHOR are byte offsets."
          (base (if utf8
                    (string-to-char utf8)
                  (alist-get (alist-get 'keysym key) ewm-text-input--keysym-events)))
-         (mods (append (and (alist-get 'ctrl key) '(control))
-                       (and (alist-get 'alt key) '(meta))
-                       (and (alist-get 'logo key) '(super))
-                       (and (symbolp base) (alist-get 'shift key) '(shift)))))
+         ;; A character already carries its shift.
+         (mods (remq (and (integerp base) 'shift) (alist-get 'mods key))))
     (and base (event-convert-list (append mods (list base))))))
 
 (defun ewm-text-input--text-p (event)

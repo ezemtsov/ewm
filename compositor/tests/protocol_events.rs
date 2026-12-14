@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroU64;
 
 use ewm_core::event::{Event, OutputInfo, OutputMode, TextInputKey};
+use ewm_core::{Modifier, Modifiers};
 
 mod common;
 
@@ -145,20 +146,14 @@ fn every_event() -> Vec<Event> {
             keysym: 0x61,
             utf8: Some("a".into()),
             surface_id: 7,
-            ctrl: false,
-            alt: false,
-            shift: false,
-            logo: false,
+            mods: Modifiers::default(),
         }),
         Event::Key(TextInputKey {
             keycode: 36,
             keysym: 0xff0d,
             utf8: None,
             surface_id: 7,
-            ctrl: true,
-            alt: false,
-            shift: false,
-            logo: false,
+            mods: vec![Modifier::Control, Modifier::Meta].into(),
         }),
         Event::InterceptedCommand { key: "s-d".into() },
         Event::OutputConfigChanged {

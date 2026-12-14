@@ -7,6 +7,8 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use crate::Modifiers;
+
 /// Output mode information
 #[derive(Serialize, Clone, Debug)]
 pub struct OutputMode {
@@ -51,10 +53,7 @@ pub struct TextInputKey {
     pub keysym: u32,
     pub utf8: Option<String>,
     pub surface_id: u64,
-    pub ctrl: bool,
-    pub alt: bool,
-    pub shift: bool,
-    pub logo: bool,
+    pub mods: Modifiers,
 }
 
 /// Events sent from compositor to Emacs.
