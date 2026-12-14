@@ -321,7 +321,7 @@ fn command_sequence_sends_its_key_after_capture_ends() {
 }
 
 /// A binding under hyper takes its key only with Hyper held, the bare key staying the
-/// client's, on a keymap whose Caps Lock is a Hyper key.
+/// client's, and a sent key presses hyper, on a keymap whose Caps Lock is a Hyper key.
 #[test]
 fn hyper_bindings_leave_the_bare_key_to_the_client() {
     const HYPER_KEYMAP: &str =
@@ -332,7 +332,7 @@ fn hyper_bindings_leave_the_bare_key_to_the_client() {
     ));
     // The clients are told of the new keymap first.
     h.wires();
-    h.mask(KEY_CAPSLOCK);
+    let hyper = h.mask(KEY_CAPSLOCK);
     assert_eq!(h.fix.keyboard_key(KEY_N, true), Forward);
     assert_eq!(h.fix.keyboard_key(KEY_N, false), Forward);
     assert_eq!(only(h.wires(), APP0), [down(KEY_N), up(KEY_N)]);
@@ -346,4 +346,7 @@ fn hyper_bindings_leave_the_bare_key_to_the_client() {
             .any(|e| matches!(e, Event::InterceptedCommand { key } if key == "H-n")),
         "H-n not handed to Emacs: {events:?}"
     );
+
+    let wire = only(h.send_lisp(r#"(ewm-send-key "H-a")"#), APP0);
+    assert_eq!(wire, tapped(hyper, KEY_A, 0));
 }

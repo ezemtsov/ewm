@@ -2,11 +2,12 @@
 //! applied to the keys a generated keymap gives each modifier.
 
 use ewm_core::testing::proptest_cases;
-use ewm_core::Modifiers;
+use ewm_core::{Modifier, Modifiers};
 use proptest::prelude::*;
 use smithay::input::keyboard::xkb;
 
 const SHIFT: xkb::ModMask = 1;
+const LOCK: xkb::ModMask = 1 << 1;
 const CONTROL: xkb::ModMask = 1 << 2;
 const MOD1: xkb::ModMask = 1 << 3;
 const MOD4: xkb::ModMask = 1 << 6;
@@ -125,5 +126,33 @@ proptest! {
         parts[component] = held;
         let read = Modifiers::from_xkb(&state(&keymap, parts[0], parts[1], parts[2]));
         prop_assert_eq!(read, Modifiers(carriers.masks().map(|mask| held & mask != 0)));
+    }
+
+    /// A chord presses the lowest modifier that means each of its own in place of the Emacs
+    /// modifiers held or latched, the others staying, or nothing when no key carries one.
+    #[test]
+    fn a_chord_presses_its_modifiers_for_the_held_ones(
+        carriers in arb_carriers(),
+        chord in any::<[bool; 6]>(),
+        depressed in 0u32..256,
+        latched in 0u32..256,
+    ) {
+        let masks = carriers.masks();
+        let all = masks.iter().fold(0, |all, mask| all | mask);
+        let wanted = masks.iter().zip(chord).filter(|(_, wanted)| *wanted);
+        let lowest = wanted.map(|(mask, _)| (*mask != 0).then(|| mask & mask.wrapping_neg()));
+        let expected = lowest
+            .collect::<Option<Vec<_>>>()
+            .map(|lowest| lowest.iter().fold((depressed | latched) & !all, |all, bit| all | bit));
+        let state = state(&carriers.keymap(), depressed, latched, 0);
+        prop_assert_eq!(Modifiers(chord).depressed_in(&state), expected);
+        // Lock is no Emacs modifier, and what a chord presses reads as the chord at least.
+        if let Some(pressed) = expected {
+            prop_assert_eq!(pressed & LOCK, (depressed | latched) & LOCK);
+            let read = Modifiers::from_xkb(&self::state(&carriers.keymap(), pressed, 0, 0));
+            for name in [Modifier::Control, Modifier::Meta, Modifier::Shift, Modifier::Super] {
+                prop_assert!(!chord[name as usize] || read.has(name));
+            }
+        }
     }
 }

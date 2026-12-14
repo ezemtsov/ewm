@@ -545,28 +545,6 @@ impl State {
         keyboard.with_xkb_state(self, |context| Modifiers::held(context.xkb()))
     }
 
-    /// Advertise `modifiers` to the focus without touching the keyboard's own state.
-    fn advertise_modifiers(
-        &mut self,
-        keyboard: &KeyboardHandle<State>,
-        (ctrl, alt, shift, logo): (bool, bool, bool, bool),
-    ) {
-        let mut mods = keyboard.modifier_state();
-        mods.ctrl = ctrl;
-        mods.alt = alt;
-        mods.shift = shift;
-        mods.logo = logo;
-        mods.serialized = keyboard.with_xkb_state(self, |context| {
-            let xkb = context.xkb().lock().unwrap();
-            // The borrowed state is used only inside Smithay's XKB callback.
-            mods.serialize_back(unsafe { xkb.state() })
-        });
-        if let Some(focus) = keyboard.current_focus() {
-            let seat = self.ewm.seat.clone();
-            focus.modifiers(&seat, self, mods, SERIAL_COUNTER.next_serial());
-        }
-    }
-
     /// Hold the key of `repeat` for its owner, deliver it, and arm repeats if `repeats`.
     fn intercept(&mut self, repeat: InterceptRepeat, repeats: bool) {
         self.ewm.begin_key_hold(repeat.keycode(), repeat.owner());
@@ -577,10 +555,28 @@ impl State {
     }
 
     /// Tap `keycode` on the focus under `mods`, then re-advertise the live ones.
-    pub(crate) fn tap_key(&mut self, keycode: u32, mods: (bool, bool, bool, bool)) {
+    pub(crate) fn tap_key(&mut self, keycode: u32, mods: Modifiers) {
         let keyboard = self.ewm.keyboard.clone();
         self.sync_keyboard_focus();
-        self.advertise_modifiers(&keyboard, mods);
+        let Some(depressed) = keyboard.with_xkb_state(self, |context| {
+            let xkb = context.xkb().lock().unwrap();
+            // The borrowed state is used only inside Smithay's XKB callback.
+            mods.depressed_in(unsafe { xkb.state() })
+        }) else {
+            warn!(
+                ?mods,
+                "no key in layout carries a modifier of the tapped key"
+            );
+            return;
+        };
+        // The focus sees these without the keyboard's own state changing.
+        let mut advertised = keyboard.modifier_state();
+        advertised.serialized.depressed = depressed;
+        advertised.serialized.latched = 0;
+        if let Some(focus) = keyboard.current_focus() {
+            let seat = self.ewm.seat.clone();
+            focus.modifiers(&seat, self, advertised, SERIAL_COUNTER.next_serial());
+        }
         for key_state in [KeyState::Pressed, KeyState::Released] {
             let serial = SERIAL_COUNTER.next_serial();
             keyboard.input_forward(
@@ -2467,13 +2463,7 @@ impl State {
                     warn!(keysym = ?key.key.keysym(), "no keycode for emulate key in layout");
                     continue;
                 };
-                let mods = key.mods;
-                if mods.has(Modifier::Hyper) || mods.has(Modifier::Alt) {
-                    warn!(?mods, "cannot press hyper or alt for an emulated key");
-                    continue;
-                }
-                let [control, meta, shift, super_, ..] = mods.0;
-                self.tap_key(code.raw(), (control, meta, shift, super_));
+                self.tap_key(code.raw(), key.mods);
             }
         }
     }

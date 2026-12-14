@@ -69,6 +69,22 @@ impl Modifiers {
     pub fn has(self, name: Modifier) -> bool {
         self.0[name as usize]
     }
+
+    /// The modifiers `state` holds or has latched with its Emacs ones replaced by these, none
+    /// when no key carries one.
+    pub fn depressed_in(self, state: &xkb::State) -> Option<xkb::ModMask> {
+        let masks = real_masks(&state.get_keymap());
+        let mut depressed =
+            state.serialize_mods(xkb::STATE_MODS_DEPRESSED | xkb::STATE_MODS_LATCHED);
+        depressed &= !masks.iter().fold(0, |all, mask| all | mask);
+        for (wanted, mask) in self.0.into_iter().zip(masks) {
+            if wanted {
+                // A client reads the lowest of the modifiers that carry it, as Mod1 for alt.
+                depressed |= (mask != 0).then(|| 1 << mask.trailing_zeros())?;
+            }
+        }
+        Some(depressed)
+    }
 }
 
 /// The real modifiers that carry each `Modifier` in `keymap`, in its order.

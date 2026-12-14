@@ -9,7 +9,7 @@ use smithay::reexports::wayland_server::backend::DisconnectReason;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use tracing::debug;
 
-use crate::{ClientState, Event, Ewm, State, module};
+use crate::{ClientState, Event, Ewm, Modifiers, State, module};
 
 pub mod popup;
 pub mod relay;
@@ -231,14 +231,11 @@ impl State {
         &mut self,
         surface_id: u64,
         keycode: u32,
-        ctrl: bool,
-        alt: bool,
-        shift: bool,
-        logo: bool,
+        mods: Modifiers,
     ) {
         if self.ewm.active_text_input_surface_id() != Some(surface_id) {
             return;
         }
-        self.tap_key(keycode, (ctrl, alt, shift, logo));
+        self.tap_key(keycode, mods);
     }
 }

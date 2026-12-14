@@ -421,10 +421,7 @@ pub enum ModuleCommand {
     TextInputForwardKey {
         surface_id: u64,
         keycode: u32,
-        ctrl: bool,
-        alt: bool,
-        shift: bool,
-        logo: bool,
+        mods: Modifiers,
     },
     TextInputIntercept {
         enabled: bool,
@@ -579,12 +576,9 @@ impl State {
             ModuleCommand::TextInputForwardKey {
                 surface_id,
                 keycode,
-                ctrl,
-                alt,
-                shift,
-                logo,
+                mods,
             } => {
-                self.forward_text_input_key(surface_id, keycode, ctrl, alt, shift, logo);
+                self.forward_text_input_key(surface_id, keycode, mods);
             }
             ModuleCommand::SendKey { surface_id, keys } => self.send_keys(surface_id, keys),
             ModuleCommand::TextInputIntercept { enabled } => {
@@ -1637,10 +1631,15 @@ fn text_input_forward_key_module(
     push_command(ModuleCommand::TextInputForwardKey {
         surface_id: surface_id as u64,
         keycode: keycode as u32,
-        ctrl: ctrl.is_not_nil(),
-        alt: alt.is_not_nil(),
-        shift: shift.is_not_nil(),
-        logo: logo.is_not_nil(),
+        // A key for an input method carries only control, meta, shift and super, in that order.
+        mods: Modifiers([
+            ctrl.is_not_nil(),
+            alt.is_not_nil(),
+            shift.is_not_nil(),
+            logo.is_not_nil(),
+            false,
+            false,
+        ]),
     });
     Ok(())
 }
