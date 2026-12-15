@@ -361,11 +361,12 @@ one then deletes the reshown frame."
     (when (frame-live-p frame)
       (set-frame-parameter frame 'ewm-surface-id id)
       (ewm--place-frame frame)
+      ;; Declare the frame before it draws, a later declaration can carry a stale size.
+      (set-frame-window-state-change frame t)
       ;; PGTK only flushes Cairo to the wl_surface for the selected frame;
       ;; without this the first commit is transparent until something else
       ;; triggers a redisplay (bug#53232).
       (with-selected-frame frame (redisplay t))
-      (ewm-layout--refresh)
       frame)))
 
 (defun ewm--create-surface-buffer (id app pid)
