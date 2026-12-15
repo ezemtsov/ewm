@@ -91,12 +91,12 @@ src_install() {
 	elisp-make-site-file "50${PN}-gentoo.el" "${PN}" \
 		"(add-to-list 'load-path \"@EMACSMODULES@\")"
 
-	newbin - ewm-launch <<-EOS
+	newbin - ewm <<-EOS
 	#!/bin/sh
 	exec emacs --fg-daemon -l ewm -f ewm-start-module "\$@"
 	EOS
 
-	sed "s:^Exec=.*:Exec=$(usex systemd ewm-session ewm-launch):" \
+	sed "s:^Exec=.*:Exec=$(usex systemd ewm-session ewm):" \
 		../resources/ewm.desktop > "${T}"/ewm.desktop || die
 	insinto /usr/share/wayland-sessions
 	doins "${T}"/ewm.desktop

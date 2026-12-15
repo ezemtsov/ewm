@@ -38,7 +38,7 @@ let
         imports = [ ./service.nix ];
         programs.ewm = {
           enable = true;
-          emacsPackage = emacsPackage.pkgs.withPackages (_: [ config.programs.ewm.ewmPackage ]);
+          emacsPackage = emacsPackage.pkgs.withPackages (_: [ config.programs.ewm.package ]);
         };
         services.greetd = {
           enable = true;

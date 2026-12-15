@@ -13,13 +13,8 @@
 let
   cfg = config.programs.ewm;
 
-  ewmPackage = pkgs.callPackage ./default.nix {
-    withScreencastSupport = cfg.screencast.enable;
-    emacsPackage = cfg.emacsPackage.emacs or cfg.emacsPackage;
-  };
-
   # Launch script that runs EWM in the provided Emacs.
-  launchScript = pkgs.writeShellScript "ewm-launch" ''
+  launchScript = pkgs.writeShellScript "ewm" ''
     ${lib.optionalString (cfg.renderDevice != null) ''
       export EWM_RENDER_DEVICE=${lib.escapeShellArg cfg.renderDevice}
     ''}
@@ -33,37 +28,38 @@ let
   ewmSystemPackage = pkgs.runCommand "ewm-system" {
     passthru.providedSessions = [ "ewm" ];
   } ''
-    install -Dm755 ${launchScript} $out/bin/ewm-launch
+    install -Dm755 ${launchScript} $out/bin/ewm
     install -Dm755 ${../resources/ewm-session} $out/bin/ewm-session
     install -Dm644 ${../resources/ewm.desktop} $out/share/wayland-sessions/ewm.desktop
     mkdir -p $out/lib/systemd/user
     substitute ${../resources/ewm.service} $out/lib/systemd/user/ewm.service \
-      --replace-fail 'ExecStart=ewm-launch' 'ExecStart=/run/current-system/sw/bin/ewm-launch'
+      --replace-fail 'ExecStart=ewm' 'ExecStart=/run/current-system/sw/bin/ewm'
     install -Dm644 ${../resources/ewm-shutdown.target} $out/lib/systemd/user/ewm-shutdown.target
     install -Dm644 ${../resources/ewm-portals.conf} $out/share/xdg-desktop-portal/ewm-portals.conf
   '';
 in
 {
+  imports = [
+    (lib.mkRenamedOptionModule [ "programs" "ewm" "ewmPackage" ] [ "programs" "ewm" "package" ])
+  ];
+
   options.programs.ewm = {
     enable = lib.mkEnableOption "EWM, an Emacs Wayland Manager";
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = ewmPackage;
+      default = pkgs.callPackage ./default.nix {
+        withScreencastSupport = cfg.screencast.enable;
+        emacsPackage = cfg.emacsPackage.emacs or cfg.emacsPackage;
+      };
       description = "The EWM package to use.";
     };
 
     emacsPackage = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.emacs-pgtk.pkgs.withPackages (_: [ ewmPackage ]);
+      default = pkgs.emacs-pgtk.pkgs.withPackages (_: [ cfg.package ]);
       description = "Emacs package to use. Defaults to a pgtk build. Must carry the EWM package.";
-      example = lib.literalExpression "pkgs.emacs32-pwayl.pkgs.withPackages (_: [ config.programs.ewm.ewmPackage ])";
-    };
-
-    ewmPackage = lib.mkOption {
-      type = lib.types.package;
-      default = ewmPackage;
-      description = "EWM package to use.";
+      example = lib.literalExpression "pkgs.emacs32-pwayl.pkgs.withPackages (_: [ config.programs.ewm.package ])";
     };
 
     extraEmacsArgs = lib.mkOption {
