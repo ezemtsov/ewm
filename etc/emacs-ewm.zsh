@@ -6,5 +6,6 @@ if [[ -n "$WAYLAND_DISPLAY" ]]; then
     __ewm_cwd_hook() {
         command emacsclient -e "(ewm--report-cwd $$ \"$PWD\")" &>/dev/null &!
     }
+    autoload -Uz add-zsh-hook
     add-zsh-hook precmd __ewm_cwd_hook
 fi
