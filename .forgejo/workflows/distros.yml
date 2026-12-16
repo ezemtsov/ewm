@@ -1,0 +1,79 @@
+name: Distributions
+
+# On a version tag, where a green run drafts the release, by hand, and on a change to the tests themselves.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - v*
+  pull_request:
+    paths:
+      - .forgejo/workflows/distros.yml
+      - nix/distro-test.nix
+      - tests/ewm-distro-tests.el
+
+# Runs queue, the modules of one run must not reach the tests or the release of another.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  module:
+    name: module ${{ matrix.arch }}
+    runs-on: aasgard
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64]
+    defaults:
+      run:
+        working-directory: ${{ env.CI_STATE }}/module-${{ matrix.arch }}
+    steps:
+      - name: checkout
+        working-directory: ${{ github.workspace }}
+        run: |
+          git init -q "$CI_STATE/module-${{ matrix.arch }}" && cd "$_"
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -qfB ci FETCH_HEAD
+          git clean -qfdx
+      - name: build
+        run: nix run -L .#portable-module-${{ matrix.arch }}
+
+  distro:
+    name: ${{ matrix.distro }}
+    needs: module
+    runs-on: aasgard
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [arch, debian, fedora, ubuntu]
+    defaults:
+      run:
+        working-directory: ${{ env.CI_STATE }}/distro-${{ matrix.distro }}
+    steps:
+      - name: checkout
+        working-directory: ${{ github.workspace }}
+        run: |
+          git init -q "$CI_STATE/distro-${{ matrix.distro }}" && cd "$_"
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -qfB ci FETCH_HEAD
+          git clean -qfdx
+      - name: start
+        run: |
+          cp "$CI_STATE/module-x86_64/ewm-core-x86_64.so" .
+          nix run -L .#distro-test-${{ matrix.distro }}
+
+  # The files that the tests ran, attached to a draft that a person publishes.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: distro
+    runs-on: aasgard
+    timeout-minutes: 10
+    steps:
+      - name: draft
+        working-directory: ${{ env.CI_STATE }}/module-x86_64
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASES: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/releases
+        run: nix run .#draft-release -- ewm-core-x86_64.so ../module-aarch64/ewm-core-aarch64.so

@@ -5,6 +5,7 @@
 #
 #   nix run .#portable-module-ARCH    leaves ewm-core-ARCH.so in the directory
 #   nix run .#distro-test-NAME        reads ewm-core-x86_64.so from there
+#   nix run .#draft-release FILE...   attaches them to a draft release, in the workflow
 #
 # The aarch64 module is cross-compiled and never run.
 #
@@ -14,6 +15,8 @@
 {
   lib,
   callPackage,
+  curl,
+  jq,
   testers,
   writeShellApplication,
   writeText,
@@ -173,7 +176,24 @@ let
       '';
     };
 in
-lib.mapAttrs' (
+{
+  # The workflow passes the token, the releases URL of the repository and the tag.
+  draft-release = writeShellApplication {
+    name = "draft-release";
+    runtimeInputs = [
+      curl
+      jq
+    ];
+    text = ''
+      id=$(curl -sSf -H "Authorization: token $TOKEN" -H "Content-Type: application/json" \
+        -d "{\"tag_name\": \"$GITHUB_REF_NAME\", \"draft\": true}" "$RELEASES" | jq .id)
+      for file in "$@"; do
+        curl -sSf -o /dev/null -H "Authorization: token $TOKEN" -F "attachment=@$file" "$RELEASES/$id/assets"
+      done
+    '';
+  };
+}
+// lib.mapAttrs' (
   cpu: names:
   lib.nameValuePair "portable-module-${cpu}" (
     run "portable-module-${cpu}" {
