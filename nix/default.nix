@@ -10,10 +10,12 @@ let
 
   gitTrackedFiles = lib.fileset.gitTracked ./..;
 
+  inherit ((lib.importTOML ../compositor/Cargo.toml).package) version;
+
   # Rust compositor core - only rebuilds when compositor/ changes
   ewm-core = rustPlatform.buildRustPackage {
     pname = "ewm-core";
-    version = "0.1.0";
+    inherit version;
 
     src = lib.fileset.toSource {
       root = ./../compositor;
@@ -81,7 +83,7 @@ let
 in
 emacsPackage.pkgs.trivialBuild {
   pname = "ewm";
-  version = "0.1.0";
+  inherit version;
   src = lib.fileset.toSource {
     root = ./../lisp;
     fileset = lib.fileset.intersection gitTrackedFiles ./../lisp;

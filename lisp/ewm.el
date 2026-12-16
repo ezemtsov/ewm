@@ -3,6 +3,7 @@
 ;; Copyright (C) 2026 Evgeny Zemtsov
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;; Version: 26.12
 ;; Package-Requires: ((emacs "29.1"))
 
 ;;; Commentary:
