@@ -25,6 +25,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'server)
 (require 'ewm-module)
 (ewm-module--declare)
 (require 'ewm-surface)
@@ -757,6 +758,11 @@ The compositor runs as a thread within the Emacs process."
                          (error "Compositor failed to become ready"))
             (while (not ewm--compositor-ready)
               (accept-process-output ewm--event-process)))
+          ;; An Emacs daemon quits at startup when another Emacs already uses its server name.
+          (when (and (eq (daemonp) t) (not server-process) (eq (server-running-p) t))
+            (setq server-name (ewm-socket))
+            ;; emacsclient run inside this session finds the server through this variable.
+            (setenv "EMACS_SOCKET_NAME" server-name))
           ;; Replay the first keyboard enter after init (PGTK drops it early).
           (if after-init-time
               (run-with-idle-timer 0 nil #'ewm-notify-initialized-module)
