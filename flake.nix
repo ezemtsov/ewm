@@ -32,6 +32,7 @@
           session-test-pwayl = session-test-pgtk.override { emacsPackage = pkgs.emacs31-pwayl; };
           session-test-pwayl32 = session-test-pgtk.override { emacsPackage = pkgs.emacs32-pwayl; };
         }
+        // pkgs.callPackage ./nix/distro-test.nix { src = self; }
       );
 
       checks = perSystem (pkgs: {

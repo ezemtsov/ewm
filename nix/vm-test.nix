@@ -3,34 +3,17 @@
 # KVM and a render node.
 {
   lib,
-  stdenv,
+  callPackage,
   testers,
-  qemu_kvm,
-  mesa,
-  symlinkJoin,
-  makeWrapper,
   writeShellApplication,
   writeText,
   emacs-pgtk,
   emacsPackage ? emacs-pgtk,
 }:
 let
-  # Mesa from this nixpkgs, the host GL stack may link another glibc.
-  qemu-virgl = symlinkJoin {
-    name = "qemu-virgl";
-    paths = [ qemu_kvm ];
-    nativeBuildInputs = [ makeWrapper ];
-    postBuild = ''
-      wrapProgram $out/bin/qemu-system-${stdenv.hostPlatform.qemuArch} \
-        --set __EGL_VENDOR_LIBRARY_DIRS ${mesa}/share/glvnd/egl_vendor.d \
-        --set LIBGL_DRIVERS_PATH ${mesa}/lib/dri \
-        --set GBM_BACKENDS_PATH ${mesa}/lib/gbm
-    '';
-  };
-
   test = testers.runNixOSTest {
     name = "ewm-session-${emacsPackage.pname}";
-    qemu.package = qemu-virgl;
+    qemu.package = callPackage ./qemu-virgl.nix { };
 
     nodes.machine =
       { config, pkgs, ... }:
