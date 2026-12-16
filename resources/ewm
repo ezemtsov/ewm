@@ -1,0 +1,2 @@
+#!/bin/sh
+exec emacs --fg-daemon --eval "(require 'ewm)" --eval "(ewm-start-module)" "$@"

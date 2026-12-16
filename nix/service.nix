@@ -13,22 +13,15 @@
 let
   cfg = config.programs.ewm;
 
-  # Launch script that runs EWM in the provided Emacs.
-  launchScript = pkgs.writeShellScript "ewm" ''
-    ${lib.optionalString (cfg.renderDevice != null) ''
-      export EWM_RENDER_DEVICE=${lib.escapeShellArg cfg.renderDevice}
-    ''}
-    exec ${cfg.emacsPackage}/bin/emacs \
-      --fg-daemon \
-      --eval "(require 'ewm)" \
-      --eval "(ewm-start-module)" \
-      ${lib.trim cfg.extraEmacsArgs} "$@"
+  launcher = pkgs.writeShellScript "ewm" ''
+    ${lib.optionalString (cfg.renderDevice != null) "export EWM_RENDER_DEVICE=${lib.escapeShellArg cfg.renderDevice}"}
+    PATH=${cfg.emacsPackage}/bin:$PATH exec ${../resources/ewm} ${lib.trim cfg.extraEmacsArgs} "$@"
   '';
 
   ewmSystemPackage = pkgs.runCommand "ewm-system" {
     passthru.providedSessions = [ "ewm" ];
   } ''
-    install -Dm755 ${launchScript} $out/bin/ewm
+    install -Dm755 ${launcher} $out/bin/ewm
     install -Dm755 ${../resources/ewm-session} $out/bin/ewm-session
     install -Dm644 ${../resources/ewm.desktop} $out/share/wayland-sessions/ewm.desktop
     mkdir -p $out/lib/systemd/user

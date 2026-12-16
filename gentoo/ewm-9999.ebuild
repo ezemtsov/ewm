@@ -91,10 +91,7 @@ src_install() {
 	elisp-make-site-file "50${PN}-gentoo.el" "${PN}" \
 		"(add-to-list 'load-path \"@EMACSMODULES@\")"
 
-	newbin - ewm <<-EOS
-	#!/bin/sh
-	exec emacs --fg-daemon -l ewm -f ewm-start-module "\$@"
-	EOS
+	dobin ../resources/ewm
 
 	sed "s:^Exec=.*:Exec=$(usex systemd ewm-session ewm):" \
 		../resources/ewm.desktop > "${T}"/ewm.desktop || die
