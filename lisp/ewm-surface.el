@@ -15,6 +15,8 @@
 (require 'ewm-module)
 (ewm-module--declare)
 
+(declare-function ewm-im-commit "ewm-im")
+
 ;;; Customization groups
 
 (defgroup ewm nil
@@ -158,13 +160,13 @@ queueing the event and Emacs handling it."
 (defun ewm-surface--after-change (beg end old-len)
   "Intercept insertions and route through im-commit.
 Pure insertions are captured, removed from the buffer, and
-forwarded to the client text field via `ewm-im-commit-module'."
+forwarded to the client text field via `ewm-im-commit'."
   (when (and (> end beg) (zerop old-len))
     (let ((text (buffer-substring-no-properties beg end))
           (inhibit-modification-hooks t)
           (buffer-undo-list t))
       (delete-region beg end)
-      (ewm-im-commit-module text ewm-surface-id))))
+      (ewm-im-commit text ewm-surface-id))))
 
 (define-derived-mode ewm-surface-mode fundamental-mode "Surface"
   "Major mode for EWM surface buffers."

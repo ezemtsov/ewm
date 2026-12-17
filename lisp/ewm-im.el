@@ -45,6 +45,10 @@ ibus, which then serves Emacs frames as well."
 (define-obsolete-variable-alias 'ewm-text-input-auto-mode 'ewm-im-auto-mode "2026-12")
 (defvar ewm-im-auto-mode)
 
+(defvar ewm-im-functions nil
+  "Functions tried before text input, non-nil means one delivered to its surface.
+Called with `commit', `preedit' or `forward', the text or key, the surface id.")
+
 (defun ewm--handle-text-input-activated ()
   "Note that a client text field gained focus."
   (setq ewm-im--client-active t)
@@ -53,20 +57,25 @@ ibus, which then serves Emacs frames as well."
 (defun ewm--handle-text-input-deactivated ()
   "Note that the client text field lost focus, aborting any composition."
   (setq ewm-im--client-active nil)
-  (when ewm-im--composing
-    ;; Stop the input method. Its text dies with the field.
+  (ewm-im-stop ewm-im--composing)
+  (when ewm-im-auto-mode (ewm-im--refresh-auto-state)))
+
+(defun ewm-im-stop (surface-id)
+  "Abort the composition running on SURFACE-ID, discarding its text."
+  (when (and surface-id (eql surface-id ewm-im--composing))
     (setq ewm-im--composing nil)
     (setq unread-command-events
-          (nconc unread-command-events (list '(no-record . ewm-im-abort)))))
-  (when ewm-im-auto-mode (ewm-im--refresh-auto-state)))
+          (nconc unread-command-events (list '(no-record . ewm-im-abort))))))
 
 (defun ewm-im-commit (text surface-id)
   "Commit TEXT to the client text field on SURFACE-ID."
-  (ewm-im-commit-module text surface-id))
+  (or (run-hook-with-args-until-success 'ewm-im-functions 'commit text surface-id)
+      (ewm-im-commit-module text surface-id)))
 
 (defun ewm-im-preedit (text surface-id)
   "Show TEXT as the composing text in the client field on SURFACE-ID."
-  (ewm-im-preedit-module text surface-id))
+  (or (run-hook-with-args-until-success 'ewm-im-functions 'preedit text surface-id)
+      (ewm-im-preedit-module text surface-id)))
 
 (defun ewm-im-replace (text surface-id)
   "Replace the whole content of the field on SURFACE-ID with TEXT."
@@ -77,14 +86,15 @@ ibus, which then serves Emacs frames as well."
 Value is (SURFACE-ID TEXT CURSOR ANCHOR); CURSOR/ANCHOR are byte offsets."
   (ewm-im-surrounding-module))
 
-(defun ewm-im--forward-key (event)
-  "Hand EVENT's key back to the compositor."
+(defun ewm-im-forward (event)
+  "Hand EVENT's key back to its client."
   (let ((surface-id (alist-get 'surface_id event))
         (keycode (alist-get 'keycode event)))
-    (when (and (numberp surface-id) (numberp keycode))
-      (apply #'ewm-im-forward-module surface-id keycode
-             (mapcar (lambda (mod) (and (memq mod (alist-get 'mods event)) t))
-                     '(control meta shift super))))))
+    (or (run-hook-with-args-until-success 'ewm-im-functions 'forward event surface-id)
+        (when (and (numberp surface-id) (numberp keycode))
+          (apply #'ewm-im-forward-module surface-id keycode
+                 (mapcar (lambda (mod) (and (memq mod (alist-get 'mods event)) t))
+                         '(control meta shift super)))))))
 
 (define-minor-mode ewm-im-mode
   "Mode-line indicator for active Wayland text-input relay."
@@ -173,7 +183,9 @@ Value is (SURFACE-ID TEXT CURSOR ANCHOR); CURSOR/ANCHOR are byte offsets."
       (setq unread-command-events
             (nconc unread-command-events
                    (list (list 'ewm-im--key surface-id key)))))
-     (t (ewm-im--forward-key event)))))
+     (t (ewm-im-forward event)))))
+
+(defalias 'ewm-im-key #'ewm--handle-key)
 
 (defun ewm-im--preedit-sync (_window)
   "Before a redisplay, show the client what the input method composed so far."
@@ -225,7 +237,7 @@ Value is (SURFACE-ID TEXT CURSOR ANCHOR); CURSOR/ANCHOR are byte offsets."
       (cond ((memq ev '(ewm-im-abort ?\C-g)))
             ((ewm-im--text-p ev) (ewm-im--input surface-id ev))
             (t (when-let* ((raw (ewm-im--raw-key ev)))
-                 (ewm-im--forward-key raw))))))
+                 (ewm-im-forward raw))))))
   (setq ewm-im--raw nil))
 
 (defun ewm-im--compose ()

@@ -177,6 +177,12 @@ When it returns, the result is committed and the keys it handed back are typed
 into the client (text through the method again, other keys replayed by keycode).
 A field deactivating mid-composition aborts it.
 
+Code outside EWM, such as an XIM server for X clients, can serve fields that
+have no text input. It hands each key to `ewm-im-key` as the compositor does,
+and its function on `ewm-im-functions` takes the commits, preedits and
+handed-back keys of its surfaces in place of text input. It calls `ewm-im-stop`
+to end the composition when such a field goes away.
+
 ### Module Interface
 
 **Compositor -> Emacs (events via pipe fd):**
