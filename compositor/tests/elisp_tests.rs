@@ -18,8 +18,8 @@ fn ewm_compat_ert_suite() {
 }
 
 #[test]
-fn ewm_text_input_ert_suite() {
-    common::run_ert_suite("ewm-text-input-tests.el");
+fn ewm_im_ert_suite() {
+    common::run_ert_suite("ewm-im-tests.el");
 }
 
 #[test]

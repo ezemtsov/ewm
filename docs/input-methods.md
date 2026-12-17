@@ -13,7 +13,7 @@
 | Surrounding text | `text_input_v3` | TODO | Selection access for cut/copy in surface buffers |
 | Delete surrounding text | `input_method_v2` | TODO | Cut in surface buffers, backspace during composition |
 | Input popup surface | `input_method_v2` | Done | Candidate window below the client cursor |
-| External input methods | `input_method_v2` | Done | `ewm-text-input-provider` hands the seat to fcitx5 or ibus |
+| External input methods | `input_method_v2` | Done | `ewm-im-provider` hands the seat to fcitx5 or ibus |
 
 ### Priority
 
@@ -39,7 +39,7 @@ EWM provides:
 
 ## Provider
 
-The seat has one `input_method_v2` slot. `ewm-text-input-provider` says who
+The seat has one `input_method_v2` slot. `ewm-im-provider` says who
 holds it:
 
 - `emacs` (default): the relay below holds the slot and Emacs input methods
@@ -169,7 +169,7 @@ drained on the next Activated event for the same surface.
 Lisp runs the surface buffer's own input method in the command loop, so
 buffer-local input methods cannot leak between surfaces and multi-key
 sequences compose the way they do in Emacs. A text key queues an
-`ewm-text-input-key` special event. Its handler calls `input-method-function`
+`ewm-im--key` special event. Its handler calls `input-method-function`
 in the surface buffer, where the method reads the keys the compositor keeps
 intercepting from `unread-command-events` and shows its guidance in the echo
 area. The text it composes in the buffer is mirrored to the client as preedit.
@@ -192,7 +192,7 @@ A field deactivating mid-composition aborts it.
 ```elisp
 (ewm-im-commit-module text surface-id)           ; Insert text into focused field
 (ewm-im-preedit-module text surface-id)          ; Show composing text, caret at its end
-(ewm-text-input-intercept-module enable)         ; Enable/disable key interception
+(ewm-im-intercept-module enable)         ; Enable/disable key interception
 ```
 
 ### Usage
@@ -213,4 +213,4 @@ Key interception only occurs when:
 1. Text input is active (app requested it)
 2. An Emacs input method is enabled
 3. The focused surface is not Emacs (Emacs handles its own input)
-4. `ewm-text-input-provider` is `emacs`
+4. `ewm-im-provider` is `emacs`

@@ -163,7 +163,7 @@ All `*-module` functions push to command queue:
 (ewm-action-module action)
 (ewm-configure-module config-plist)
 (ewm-im-commit-module text surface-id)
-(ewm-text-input-intercept-module enable)
+(ewm-im-intercept-module enable)
 (ewm-keyboard-capture-begin-module reason)
 (ewm-keyboard-capture-end-module token)
 (ewm-keyboard-redirect-capture-clear-module)
@@ -212,7 +212,7 @@ commands and pipe events, not polling.
 - `lisp/ewm-layout.el` - Layout declaration and refresh
 - `lisp/ewm-frame.el` - Outputs, strip frames and floating frames
 - `lisp/ewm-focus.el` - Bidirectional focus synchronization
-- `lisp/ewm-text-input.el` - Input method bridge
+- `lisp/ewm-im.el` - Input method bridge
 - `lisp/ewm-commands.el` - Interactive commands
 - `lisp/ewm-input.el` - Input handling, intercepted keys, keyboard capture
 - `lisp/ewm-session.el` - Frames and surfaces under desktop-save-mode

@@ -31,7 +31,7 @@ CALLS are newest first."
   (let ((ewm-input--keyboard-capture-token token)
         (this-command command)
         (prefix-arg nil)
-        (ewm-text-input--composing composing)
+        (ewm-im--composing composing)
         calls)
     (cl-letf (((symbol-function 'ewm-keyboard-capture-begin-module)
                (lambda (reason) (push (list :begin reason) calls) 42))

@@ -37,7 +37,7 @@
 (require 'ewm-layout)
 (require 'ewm-frame)
 (require 'ewm-focus)
-(require 'ewm-text-input)
+(require 'ewm-im)
 (require 'ewm-commands)
 
 (defconst ewm-input--flags '(:repeat :fullscreen :intercept)
@@ -367,7 +367,7 @@ warps from packages that temporarily switch windows internally
 (defun ewm-input--keyboard-capture-start-allowed-p ()
   "Return non-nil when a new compositor keyboard-capture lease may start."
   ;; A client-field input method reads keys the compositor already intercepts.
-  (and (not ewm-text-input--composing)
+  (and (not ewm-im--composing)
        (or (ewm-input--emacs-frame-focused-p)
            (ewm-input--command-key-active-p)
            (ewm-input--prefix-key-active-p))))

@@ -1598,7 +1598,7 @@ type SurroundingList = (u64, String, u32, u32);
 
 /// Surrounding text of the active field as (SURFACE-ID TEXT CURSOR ANCHOR), or nil.
 #[defun]
-fn text_input_surrounding_module() -> Result<Lisp<Option<SurroundingList>>> {
+fn im_surrounding_module() -> Result<Lisp<Option<SurroundingList>>> {
     let snapshot = text_input_surrounding().lock().unwrap().clone();
     Ok(Lisp(
         snapshot.map(|s| (s.surface_id, s.text, s.cursor, s.anchor)),
@@ -1607,7 +1607,7 @@ fn text_input_surrounding_module() -> Result<Lisp<Option<SurroundingList>>> {
 
 /// Replace the whole content of the active field on SURFACE-ID with TEXT.
 #[defun]
-fn text_input_replace_module(text: String, surface_id: i64) -> Result<()> {
+fn im_replace_module(text: String, surface_id: i64) -> Result<()> {
     push_command(ModuleCommand::TextInputReplace {
         text,
         surface_id: surface_id as u64,
@@ -1617,7 +1617,7 @@ fn text_input_replace_module(text: String, surface_id: i64) -> Result<()> {
 
 /// Forward a key that Emacs declined to translate back to SURFACE-ID.
 #[defun]
-fn text_input_forward_key_module(
+fn im_forward_module(
     surface_id: i64,
     keycode: i64,
     ctrl: Value<'_>,
@@ -1656,7 +1656,7 @@ fn send_key_module(surface_id: Lisp<Option<u64>>, keys: Lisp<Vec<ChordSpec>>) ->
 
 /// Enable/disable text input interception (module mode).
 #[defun]
-fn text_input_intercept_module(enabled: Value<'_>) -> Result<()> {
+fn im_intercept_module(enabled: Value<'_>) -> Result<()> {
     push_command(ModuleCommand::TextInputIntercept {
         enabled: enabled.is_not_nil(),
     });
@@ -1665,7 +1665,7 @@ fn text_input_intercept_module(enabled: Value<'_>) -> Result<()> {
 
 /// Set who serves client text input: `emacs' or `external'.
 #[defun]
-fn configure_text_input_module(provider: Lisp<TextInputProvider>) -> Result<()> {
+fn configure_im_module(provider: Lisp<TextInputProvider>) -> Result<()> {
     push_command(ModuleCommand::ConfigureTextInput {
         provider: provider.0,
     });
