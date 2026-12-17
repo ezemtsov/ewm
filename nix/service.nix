@@ -15,7 +15,10 @@ let
 
   launcher = pkgs.writeShellScript "ewm" ''
     ${lib.optionalString (cfg.renderDevice != null) "export EWM_RENDER_DEVICE=${lib.escapeShellArg cfg.renderDevice}"}
-    PATH=${cfg.emacsPackage}/bin:$PATH exec ${../resources/ewm} ${lib.trim cfg.extraEmacsArgs} "$@"
+    extraArgs=(
+    ${cfg.extraEmacsArgs}
+    )
+    PATH=${cfg.emacsPackage}/bin:$PATH exec ${../resources/ewm} "''${extraArgs[@]}" "$@"
   '';
 
   ewmSystemPackage = pkgs.runCommand "ewm-system" {

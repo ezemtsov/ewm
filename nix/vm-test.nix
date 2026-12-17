@@ -2,7 +2,6 @@
 # The compositor needs the host GPU, run the driver outside the sandbox with
 # KVM and a render node.
 {
-  lib,
   callPackage,
   testers,
   writeShellApplication,
@@ -22,6 +21,11 @@ let
         programs.ewm = {
           enable = true;
           emacsPackage = emacsPackage.pkgs.withPackages (_: [ config.programs.ewm.package ]);
+          # The init file loads only if the launcher keeps the second line.
+          extraEmacsArgs = ''
+            --debug-init
+            --init-directory /home/alice/emacs
+          '';
         };
         services.greetd = {
           enable = true;
@@ -51,9 +55,8 @@ let
             '';
           in
           [
-            "d /home/alice/.config 0755 alice users -"
-            "d /home/alice/.config/emacs 0755 alice users -"
-            "L+ /home/alice/.config/emacs/init.el - - - - ${init}"
+            "d /home/alice/emacs 0755 alice users -"
+            "L+ /home/alice/emacs/init.el - - - - ${init}"
           ];
         environment.systemPackages = [
           config.programs.ewm.emacsPackage
@@ -206,7 +209,7 @@ let
 
       with subtest("the compositor logged no error"):
           # pgtk closes its Wayland fd twice in delete-terminal, which can close a compositor fence.
-          errors = machine.succeed("journalctl -q -b --no-pager -p err _SYSTEMD_USER_UNIT=ewm.service${lib.optionalString (emacsPackage == emacs-pgtk) " | sed /eglDupNativeFenceFDANDROID/d"}").strip()
+          errors = machine.succeed("journalctl -q -b --no-pager -p err _SYSTEMD_USER_UNIT=ewm.service | sed /eglDupNativeFenceFDANDROID/d").strip()
           assert not errors, f"the compositor logged:\n{errors}"
     '';
   };
