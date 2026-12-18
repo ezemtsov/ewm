@@ -2182,10 +2182,10 @@ impl Ewm {
     /// Find the surface under a point, checking layers and popups in render order.
     ///
     /// When no fullscreen surface is active:
-    ///   Overlay -> Top -> [popups] -> [layout surfaces] -> [Emacs frames] -> Bottom -> Background
+    ///   Overlay -> Top -> [popups] -> [child frames] -> [views and frames] -> Bottom -> Background
     ///
     /// When a fullscreen surface is active on the output (`render_above_top_layer`):
-    ///   Overlay -> [popups] -> [layout surfaces] -> [Emacs frames] -> Top -> Bottom -> Background
+    ///   Overlay -> [popups] -> [child frames] -> [views and frames] -> Top -> Bottom -> Background
     ///
     /// This ensures the input hit-testing order matches the visual render order.
     pub fn surface_under_point(&self, pos: Point<f64, Logical>) -> Option<SurfaceHit> {
@@ -2217,12 +2217,17 @@ impl Ewm {
             return Some(result);
         }
 
-        // 4. Layout surfaces (entries + frame's own surface)
+        // 4. Child frames
+        if let Some(result) = self.child_frame_under(pos) {
+            return Some(result);
+        }
+
+        // 5. Layout surfaces (entries + frame's own surface)
         if let Some(result) = self.layout_surface_under(pos) {
             return Some(result);
         }
 
-        // 5. Deferred layers (Top deferred behind fullscreen, then Bottom/Background)
+        // 6. Deferred layers (Top deferred behind fullscreen, then Bottom/Background)
         if let (Some(output), Some(geo)) = (output, output_geo) {
             let pos_within_output = pos - geo.loc.to_f64();
 

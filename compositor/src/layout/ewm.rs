@@ -417,12 +417,30 @@ impl Ewm {
                 if frame.fullscreen_entry().is_some() || !Self::rect_contains_f64(rect, pos) {
                     return None;
                 }
-                let origin = rect.loc.to_f64();
-                Self::surface_under_non_popup_window(
-                    self.window(frame.surface_id)?,
-                    pos - origin,
-                    origin,
-                )
+                // Child frames are hit in their own step, above every view.
+                let (origin, own) = (rect.loc.to_f64(), WindowSurfaceType::TOPLEVEL);
+                let window = self.window(frame.surface_id)?;
+                let (surface, offset) = window.surface_under(pos - origin, own)?;
+                Some((surface, origin + offset.to_f64()))
+            })
+    }
+
+    /// Whether the child frames of `location` show, a fullscreen view hiding those of the strip.
+    pub(crate) fn child_frames_shown(&self, location: FrameLocation<'_>) -> bool {
+        location.frame.fullscreen_entry().is_none()
+            && (location.floating || !self.render_above_top_layer(location.monitor.output()))
+    }
+
+    /// The child frame under `pos`, above every frame.
+    pub(crate) fn child_frame_under(&self, pos: Point<f64, Logical>) -> Option<SurfaceHit> {
+        let (monitor, output_geo) = self.monitor_at(pos)?;
+        self.frames_in_render_order(monitor)
+            .filter(|(location, _)| self.child_frames_shown(*location))
+            .find_map(|(location, rect)| {
+                let window = self.window(location.frame.surface_id)?;
+                let origin = output_geo.loc.to_f64() + rect.loc;
+                Self::surface_under_non_popup_window(window, pos - origin, origin)
+                    .filter(|(surface, _)| window.wl_surface().as_deref() != Some(surface))
             })
     }
 
@@ -655,7 +673,7 @@ impl Ewm {
         let (monitor, output_geo) = self.monitor_at(pos)?;
         let frames = self.frames_in_render_order(monitor);
         let (entry, _) = self.frame_under(frames, output_geo, pos, |_| true)?.hit?;
-        Some(entry.id)
+        self.child_frame_under(pos).is_none().then_some(entry.id)
     }
 
     /// Whether `id` shows on output `name`, as a view or as an Emacs frame.

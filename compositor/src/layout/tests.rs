@@ -7,7 +7,7 @@ use smithay::utils::Size;
 use super::*;
 use crate::testing::{
     self, HEAD_A, HEAD_B, HEAD_C, PROP_HEADS, add_prop_outputs, frame_with_entry, frame_with_width,
-    nz, order_from_keys, proptest_cases, set_sorted_output_order, strip_with_frame_ids,
+    nz, order_from_keys, placement, proptest_cases, set_sorted_output_order, strip_with_frame_ids,
 };
 use crate::{Action, FocusSource, Notify};
 
@@ -106,6 +106,34 @@ fn floating_frame_occludes_the_strip_when_hit_testing() {
             prop_assert_ne!(ewm.layout_entry_id_under(p), Some(tiled_entry));
         }
     });
+}
+
+#[test]
+fn child_frame_occludes_the_views_when_hit_testing() {
+    let mut fix = testing::Fixture::new().unwrap();
+    fix.ewm().set_emacs_pid(std::process::id());
+    fix.add_output(HEAD_A, 1600, 900);
+    let mut emacs = fix.new_client().unwrap();
+    fix.roundtrip(&mut emacs);
+    let (frame, id) = fix.open_frame(&mut emacs, placement(HEAD_A), Size::from((1600, 900)));
+    let entry = nz(7);
+    fix.tile(HEAD_A, vec![frame_with_entry(id, entry, 5000)]);
+
+    // A child frame at (100, 100), 200x100, inside the 400x400 view.
+    let child = emacs.create_subsurface(&frame.surface);
+    child.subsurface.set_position(100, 100);
+    emacs.paint(&child.surface, Size::from((200, 100)));
+    frame.surface.commit();
+    fix.roundtrip(&mut emacs);
+
+    let over_child = Point::from((150.0, 150.0));
+    let ewm = fix.ewm_ref();
+    let (child_surface, origin) = ewm.surface_under_point(over_child).unwrap();
+    assert_eq!(child_surface, fix.server_surface(&emacs, &child.surface));
+    assert_eq!(origin, Point::from((100.0, 100.0)));
+    assert_eq!(ewm.layout_entry_id_under(over_child), None);
+    let beside = Point::from((350.0, 350.0));
+    assert_eq!(ewm.layout_entry_id_under(beside), Some(entry));
 }
 
 fn strip_ids(fix: &testing::Fixture, name: &str) -> Vec<u64> {

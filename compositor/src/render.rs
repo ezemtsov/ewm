@@ -37,6 +37,7 @@ use smithay::output::{Output, OutputModeSource};
 use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
+use smithay::wayland::compositor::{self, with_states};
 use smithay::wayland::seat::WaylandFocus;
 use smithay::wayland::shell::wlr_layer::Layer;
 use tracing::warn;
@@ -82,17 +83,18 @@ fn render_window_without_popups<R: EwmRenderer>(
     )
 }
 
-/// Render `window` without its popups into `content` at `loc`.
-fn push_window<R: EwmRenderer>(
-    content: &mut Vec<ContentRenderElement<R>>,
+/// A frame's own surface at `loc`, without its child frames.
+fn frame_element<R: EwmRenderer>(
     renderer: &mut R,
     window: &smithay::desktop::Window,
     loc: Point<i32, Physical>,
-    scale: Scale<f64>,
     alpha: f32,
-) {
-    let elements = render_window_without_popups(window, renderer, loc, scale, alpha);
-    content.extend(elements.into_iter().map(ContentRenderElement::Surface));
+) -> Option<ContentRenderElement<R>> {
+    let (surface, loc, kind) = (window.wl_surface()?, loc.to_f64(), Kind::Unspecified);
+    let element = with_states(&surface, |states| {
+        WaylandSurfaceRenderElement::from_surface(renderer, &surface, states, loc, alpha, kind)
+    });
+    element.ok().flatten().map(ContentRenderElement::Surface)
 }
 
 crate::ewm_render_elements! {
@@ -818,6 +820,47 @@ impl<'a, R: EwmRenderer> OutputRender<'a, R> {
         self.flush(self.slide_offset);
     }
 
+    /// Child frames in a pass of their own, each at its place in its parent.
+    fn child_frames(&mut self, geo: &FrameGeo) {
+        let (ewm, scale) = (self.ewm, self.scale);
+        let Some(monitor) = ewm.layout.monitor_of(self.output) else {
+            return;
+        };
+        let strip = ewm.strip_frames_in_render_order(monitor, Some(geo.strip_viewport));
+        for (location, frame_rect) in ewm.visible_floats(monitor).chain(strip) {
+            let surface = ewm.surfaces.get(&location.frame.surface_id);
+            let shown = ewm.child_frames_shown(location);
+            let Some(surface) = surface.filter(|surface| shown && surface.has_buffer()) else {
+                continue;
+            };
+            let Some(parent) = surface.window.wl_surface() else {
+                continue;
+            };
+            let loc: Point<i32, Physical> = frame_rect.loc.to_physical_precise_round(scale);
+            let (alpha, kind) = (surface.open_alpha(), Kind::Unspecified);
+            let (content, renderer) = (&mut self.content, &mut *self.renderer);
+            // The children come bottom to top, the content is collected front to back.
+            for child in compositor::get_children(&parent).iter().rev() {
+                let elements: Vec<ContentRenderElement<R>> =
+                    render_elements_from_surface_tree(renderer, child, loc, scale, alpha, kind);
+                content.extend(elements);
+                // The effect places itself by the offset of the child in its parent.
+                push_background_effect(
+                    content,
+                    None,
+                    child,
+                    frame_rect,
+                    false,
+                    Point::from((0., 0.)),
+                    Scale::from(1.),
+                    scale.x,
+                    self.blur,
+                );
+            }
+        }
+        self.flush(self.slide_offset);
+    }
+
     fn frame_geo(&self) -> FrameGeo {
         let working_area = self.ewm.get_working_area(self.output);
         FrameGeo {
@@ -895,7 +938,8 @@ impl<'a, R: EwmRenderer> OutputRender<'a, R> {
         };
         let (window, loc) = (&surface.window, frame_box.loc);
         let alpha = surface.open_alpha();
-        push_window(&mut self.content, self.renderer, window, loc, scale, alpha);
+        let own = frame_element(self.renderer, window, loc, alpha);
+        self.content.extend(own);
         let view = ViewBox {
             loc,
             element_scale: Scale::from(1.),
@@ -1074,9 +1118,9 @@ impl Ewm {
 /// 1. Cursor
 /// 2. Overlay layer
 /// 3. Top layer and layer-shell popups
-/// 4. Zoomed by the overview: window popups, floating frames, strip frames each under its views
-///    (these three also slide off when hidden), panel exclusive zones in the fill colour, bottom
-///    and background layers, the output fill and the overview shadow
+/// 4. Zoomed by the overview: window popups, child frames, floating frames, strip frames each under
+///    its views (these four also slide off when hidden), panel exclusive zones in the fill colour,
+///    bottom and background layers, the output fill and the overview shadow
 /// 5. Overview backdrop
 pub fn collect_render_elements_for_output<R: EwmRenderer>(
     ewm: &Ewm,
@@ -1105,6 +1149,7 @@ pub fn collect_render_elements_for_output<R: EwmRenderer>(
     pass.window_popups();
     pass.zoomed_layer_popups(&[Layer::Bottom, Layer::Background]);
     let geo = pass.frame_geo();
+    pass.child_frames(&geo);
     pass.floats();
     // The active frame's fullscreen view covers the top layer, the other frames stay under it.
     if above_top_layer {
@@ -1265,14 +1310,8 @@ pub fn render_frame_snapshot(
     if let Some(surface) = ewm.surfaces.get(&id)
         && surface.has_buffer()
     {
-        push_window(
-            &mut content,
-            renderer,
-            &surface.window,
-            Point::from((0, 0)),
-            scale,
-            1.,
-        );
+        let loc = Point::from((0, 0));
+        content.extend(frame_element(renderer, &surface.window, loc, 1.));
         let focused = ewm.focused_frame_id() == Some(id);
         if let Some((_, data)) = ewm
             .layout
