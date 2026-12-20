@@ -947,7 +947,7 @@ fn version() -> Result<String> {
     Ok(env!("CARGO_PKG_VERSION").to_string())
 }
 
-/// Install a CSS string on the host Emacs's default GTK screen.
+/// Set the CSS of the default GTK screen, a no-op until Emacs initializes GTK.
 #[defun]
 fn gtk_set_style(css: String) -> Result<()> {
     crate::gtk::set_style(&css)

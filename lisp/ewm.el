@@ -286,9 +286,9 @@ both can be enabled together."
   :group 'ewm-input-devices)
 
 (defun ewm--background ()
-  "The default face background, nil until a graphical frame shows the theme."
+  "The default face background as RGB, nil before a graphical frame shows it."
   (let ((bg (face-attribute 'default :background)))
-    (and (stringp bg) (not (string-prefix-p "unspecified" bg)) bg)))
+    (and (stringp bg) (ewm--color-rgb bg))))
 
 (defun ewm--config ()
   "Every option as the plist `ewm-configure-module' takes."
@@ -308,7 +308,7 @@ both can be enabled together."
         :animations ewm-animations-enabled
         :overview (list :zoom (float ewm-overview-zoom)
                         :backdrop-color (ewm--color-rgb ewm-overview-backdrop-color))
-        :background (when-let* ((bg (ewm--background))) (ewm--color-rgb bg))
+        :background (ewm--background)
         :power (list :closed-lid-suspends (not ewm-insomnia-mode) :sepia ewm-insomnia-mode)))
 
 (defun ewm--send-config ()
@@ -677,8 +677,6 @@ Each function receives the event alist with symbol keys:
 (defun ewm--handle-outputs-complete ()
   "Apply output config, then create any missing per-output frames."
   (ewm--apply-user-config "ewm-output-config" #'ewm--apply-output-config)
-  ;; For pgtk, CSS goes in before any frame is created so the GTK widget
-  ;; background is set on the first wl_surface commit.
   (ewm--apply-background)
   ;; Frames created after the ready event missed the replay `ewm-start-module'
   ;; asks for, and PGTK drops the enter they get before their first roundtrip.
@@ -800,15 +798,18 @@ The compositor runs as a thread within the Emacs process."
         (delete-terminal terminal t)))
     (ewm--stop-compositor)))
 
+(defun ewm--apply-gtk-background ()
+  "Set the background GTK frames show before Emacs draws on them (bug#53232)."
+  (when (ewm--gtk-backed-p)
+    ;; GTK CSS rejects some Emacs color specs, and a rejected spec clears the style.
+    (ewm-gtk-set-style
+     (apply #'format "window { background-color: #%02x%02x%02x; }"
+            (mapcar (lambda (c) (round (* 255 c))) (or (ewm--background) '(0 0 0)))))))
+
 (defun ewm--apply-background (&rest _)
   "Push the default face background to the compositor and GTK."
   (ewm--send-config)
-  (when (ewm--gtk-backed-p)
-    ;; Black before the first graphical frame, when the face is unspecified (bug#53232).
-    (condition-case err
-        (ewm-gtk-set-style (format "window { background-color: %s; }"
-                                   (or (ewm--background) "#000000")))
-      (error (message "EWM: ewm-gtk-set-style failed: %s" err)))))
+  (ewm--apply-gtk-background))
 
 ;;; Global minor mode
 
@@ -838,6 +839,8 @@ The compositor runs as a thread within the Emacs process."
   (add-function :override interprogram-paste-function #'ignore)
   (add-hook 'after-make-frame-functions #'ewm--on-make-frame)
   (add-hook 'enable-theme-functions #'ewm--apply-background)
+  ;; `make-frame' initializes GTK right before this hook, the earliest a style applies.
+  (add-hook 'before-make-frame-hook #'ewm--apply-gtk-background)
   (advice-add 'delete-frame :around #'ewm--prevent-frame-deletion)
   (add-hook 'kill-emacs-hook #'ewm--kill-emacs t))
 
@@ -858,6 +861,7 @@ The compositor runs as a thread within the Emacs process."
   (remove-hook 'after-init-hook #'ewm--send-bindings)
   (remove-hook 'emacs-startup-hook #'ewm-notify-initialized-module)
   (remove-hook 'enable-theme-functions #'ewm--apply-background)
+  (remove-hook 'before-make-frame-hook #'ewm--apply-gtk-background)
   (advice-remove 'delete-frame #'ewm--prevent-frame-deletion)
   (remove-hook 'kill-emacs-hook #'ewm--kill-emacs))
 

@@ -21,9 +21,8 @@ unsafe fn sym(lib: *mut c_void, name: &CStr) -> Result<*mut c_void> {
     }
 }
 
-/// Install a CSS provider on the default screen at application priority.
-/// Re-applying overrides the previous provider, so theme changes need no
-/// handle bookkeeping. Must run on the Emacs main thread.
+/// Set the CSS of the default screen at application priority, a no-op until
+/// Emacs has initialized GTK. Must run on the Emacs main thread.
 pub fn set_style(css: &str) -> Result<()> {
     let css = std::ffi::CString::new(css).context("CSS contains NUL byte")?;
 
@@ -34,8 +33,6 @@ pub fn set_style(css: &str) -> Result<()> {
         );
         ensure!(!lib.is_null(), "libgtk-3.so.0 is not loaded");
 
-        let init_check: unsafe extern "C" fn(*mut c_int, *mut *mut *mut c_char) -> c_int =
-            std::mem::transmute(sym(lib, c"gtk_init_check")?);
         let provider_new: unsafe extern "C" fn() -> *mut c_void =
             std::mem::transmute(sym(lib, c"gtk_css_provider_new")?);
         let load_from_data: unsafe extern "C" fn(
@@ -48,26 +45,22 @@ pub fn set_style(css: &str) -> Result<()> {
             std::mem::transmute(sym(lib, c"gdk_screen_get_default")?);
         let add_provider: unsafe extern "C" fn(*mut c_void, *mut c_void, u32) =
             std::mem::transmute(sym(lib, c"gtk_style_context_add_provider_for_screen")?);
-        let g_object_unref: unsafe extern "C" fn(*mut c_void) =
-            std::mem::transmute(sym(lib, c"g_object_unref")?);
+        let get_data: GetDataFn = std::mem::transmute(sym(lib, c"g_object_get_data")?);
+        let set_data: SetDataFn = std::mem::transmute(sym(lib, c"g_object_set_data")?);
 
-        // Required before the first frame so `gdk_screen_get_default' is non-null.
-        ensure!(
-            init_check(std::ptr::null_mut(), std::ptr::null_mut()) != 0,
-            "gtk_init_check failed"
-        );
-
-        let provider = provider_new();
-        if load_from_data(provider, css.as_ptr(), -1, std::ptr::null_mut()) == 0 {
-            g_object_unref(provider);
-            return Err(anyhow!("gtk_css_provider_load_from_data failed"));
-        }
+        // An init here would pre-empt the one Emacs does with its own locale and display setup.
         let screen = screen_get_default();
-        if screen.is_null() {
-            g_object_unref(provider);
-            return Err(anyhow!("gdk_screen_get_default returned null"));
+        if !screen.is_null() {
+            // Reloading one provider restyles existing frames without adding a provider per call.
+            let key = c"ewm-style".as_ptr();
+            let mut provider = get_data(screen, key);
+            if provider.is_null() {
+                provider = provider_new();
+                add_provider(screen, provider, PRIORITY);
+                set_data(screen, key, provider);
+            }
+            load_from_data(provider, css.as_ptr(), -1, std::ptr::null_mut());
         }
-        add_provider(screen, provider, PRIORITY);
 
         libc::dlclose(lib);
     }
