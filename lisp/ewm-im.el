@@ -39,6 +39,9 @@ ibus, which then serves Emacs frames as well."
 (defvar ewm-im--preedit ""
   "Text last shown as preedit for the composing field.")
 
+(defvar ewm-im--depth 0
+  "Minibuffer depth the composition started at.")
+
 (defvar ewm-im--client-active nil
   "Non-nil while a Wayland client text field is active.")
 
@@ -52,12 +55,17 @@ Called with `commit', `preedit' or `forward', the text or key, the surface id.")
 (defun ewm--handle-text-input-activated ()
   "Note that a client text field gained focus."
   (setq ewm-im--client-active t)
+  ;; The field shows no preedit sent while it was away.
+  (setq ewm-im--preedit "")
+  (ewm-im--preedit-sync)
   (when ewm-im-auto-mode (ewm-im--refresh-auto-state)))
 
 (defun ewm--handle-text-input-deactivated ()
   "Note that the client text field lost focus, aborting any composition."
   (setq ewm-im--client-active nil)
-  (ewm-im-stop ewm-im--composing)
+  ;; A minibuffer of the input method takes the keyboard for a while.
+  (unless (ewm-im--reading-p)
+    (ewm-im-stop ewm-im--composing))
   (when ewm-im-auto-mode (ewm-im--refresh-auto-state)))
 
 (defun ewm-im-stop (surface-id)
@@ -187,12 +195,19 @@ Value is (SURFACE-ID TEXT CURSOR ANCHOR); CURSOR/ANCHOR are byte offsets."
 
 (defalias 'ewm-im-key #'ewm--handle-key)
 
-(defun ewm-im--preedit-sync (_window)
-  "Before a redisplay, show the client what the input method composed so far."
+(defun ewm-im--reading-p ()
+  "Non-nil while the input method reads from a minibuffer of its own."
+  (> (minibuffer-depth) ewm-im--depth))
+
+(defun ewm-im--preedit-sync (&rest _)
+  "Show the client what the input method composed so far."
   (when-let* ((surface-id ewm-im--composing)
               (buf (ewm--surface-buffer surface-id)))
-    (let ((text (with-current-buffer buf
-                  (buffer-substring-no-properties (point-min) (point-max)))))
+    ;; A client losing the keyboard to the method's minibuffer may keep the preedit as text.
+    (let ((text (if (ewm-im--reading-p)
+                    ""
+                  (with-current-buffer buf
+                    (buffer-substring-no-properties (point-min) (point-max))))))
       (unless (equal text ewm-im--preedit)
         (setq ewm-im--preedit text)
         (ewm-im-preedit text surface-id)))))
@@ -203,6 +218,8 @@ Value is (SURFACE-ID TEXT CURSOR ANCHOR); CURSOR/ANCHOR are byte offsets."
     (with-current-buffer buf
       (let ((ewm-im--composing surface-id)
             (ewm-im--preedit "")
+            (ewm-im--depth (minibuffer-depth))
+            (minibuffer-setup-hook (cons #'ewm-im--preedit-sync minibuffer-setup-hook))
             ;; The method's scratch text is preedit, not an insertion to commit.
             (after-change-functions nil)
             ;; Quail may compose under with-silent-modifications, so after-change misses it.

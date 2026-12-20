@@ -175,7 +175,8 @@ intercepting from `unread-command-events` and shows its guidance in the echo
 area. The text it composes in the buffer is mirrored to the client as preedit.
 When it returns, the result is committed and the keys it handed back are typed
 into the client (text through the method again, other keys replayed by keycode).
-A field deactivating mid-composition aborts it.
+A field deactivating mid-composition aborts it. A minibuffer the input method
+reads from keeps it: the preedit is cleared for the read and shown again after.
 
 Code outside EWM, such as an XIM server for X clients, can serve fields that
 have no text input. It hands each key to `ewm-im-key` as the compositor does,
