@@ -398,9 +398,16 @@ proptest! {
             focused_surface_id: None,
         };
         let action = classify_key(std::slice::from_ref(&ik), routing, press(sym, &mods).as_input());
+        let text_key = text_input.is_some()
+            && !mods.has(Modifier::Hyper)
+            && !mods.has(Modifier::Alt);
         if allow_fullscreen || !fullscreen_active {
             // The gate is open, the first match fires whatever the dispatch kind.
             match dispatch {
+                InterceptDispatch::Emulate(_) if text_key => {
+                    let is_text_input = matches!(action, KeyAction::TextInput { .. });
+                    prop_assert!(is_text_input, "expected TextInput, got {action:?}");
+                }
                 InterceptDispatch::Action(action_kind) => prop_assert_eq!(
                     action,
                     KeyAction::Bound { bound: Bound::Action(action_kind), repeat: false }
@@ -488,12 +495,16 @@ proptest! {
         }
     }
 
+    /// An emulation yields to text input and rides along with the key. Every other
+    /// dispatch kind ignores text input.
     #[test]
     fn dispatch_mapping(
         sym in arb_safe_keysym(),
         mods in arb_mods(),
         dispatch in arb_dispatch(),
         repeat in any::<bool>(),
+        text_input in arb_surface(),
+        changes_modifiers in any::<bool>(),
     ) {
         let ik = Build::keysym(sym, &mods)
             .dispatch(dispatch.clone())
@@ -501,8 +512,17 @@ proptest! {
             .key("cmd")
             .build();
         prop_assert!(ik.matches(sym, sym, &mods));
-        let routing = KeyRouting::default();
-        let action = classify_key(std::slice::from_ref(&ik), routing, press(sym, &mods).as_input());
+        let mut seed = press(sym, &mods);
+        seed.changes_modifiers = changes_modifiers;
+        let routing = KeyRouting {
+            text_input_surface: text_input,
+            ..KeyRouting::default()
+        };
+        let action = classify_key(std::slice::from_ref(&ik), routing, seed.as_input());
+        let text_key = text_input.is_some()
+            && !changes_modifiers
+            && !mods.has(Modifier::Hyper)
+            && !mods.has(Modifier::Alt);
         match dispatch {
             InterceptDispatch::Action(action_kind) => prop_assert_eq!(
                 action,
@@ -515,6 +535,14 @@ proptest! {
                 action,
                 KeyAction::Bound { bound: Bound::Command { key: "cmd".to_owned() }, repeat }
             ),
+            // What an unbound key yields, carrying the emulation.
+            InterceptDispatch::Emulate(keys) if text_key => {
+                let mut expected = classify_key(&[], routing, seed.as_input());
+                if let KeyAction::TextInput { emulate, .. } = &mut expected {
+                    *emulate = Some(keys);
+                }
+                prop_assert_eq!(action, expected)
+            }
             InterceptDispatch::Emulate(keys) => prop_assert_eq!(
                 action,
                 KeyAction::Bound { bound: Bound::Emulate { keys }, repeat }
@@ -583,6 +611,7 @@ proptest! {
                 keysym,
                 utf8: text,
                 mods,
+                emulate: None,
             }
         );
     }

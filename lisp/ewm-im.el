@@ -99,6 +99,9 @@ Value is (SURFACE-ID TEXT CURSOR ANCHOR); CURSOR/ANCHOR are byte offsets."
   (let ((surface-id (alist-get 'surface_id event))
         (keycode (alist-get 'keycode event)))
     (or (run-hook-with-args-until-success 'ewm-im-functions 'forward event surface-id)
+        (when-let* ((keys (alist-get 'emulate event)))
+          (ewm-send-key-module surface-id keys)
+          t)
         (when (and (numberp surface-id) (numberp keycode))
           (apply #'ewm-im-forward-module surface-id keycode
                  (mapcar (lambda (mod) (and (memq mod (alist-get 'mods event)) t))
@@ -187,7 +190,8 @@ Value is (SURFACE-ID TEXT CURSOR ANCHOR); CURSOR/ANCHOR are byte offsets."
         (setq ewm-im--raw (nconc ewm-im--raw (list event)))
         (setq unread-command-events
               (nconc unread-command-events (list (cons 'no-record key))))))
-     ((and (ewm-im--text-p key) surface-buf)
+     ;; An emulated character starts no composition.
+     ((and (ewm-im--text-p key) surface-buf (not (alist-get 'emulate event)))
       (setq unread-command-events
             (nconc unread-command-events
                    (list (list 'ewm-im--key surface-id key)))))

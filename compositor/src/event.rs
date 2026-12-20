@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::Modifiers;
+use crate::module::ChordSpec;
 
 /// Output mode information
 #[derive(Serialize, Clone, Debug)]
@@ -54,6 +55,8 @@ pub struct TextInputKey {
     pub utf8: Option<String>,
     pub surface_id: u64,
     pub mods: Modifiers,
+    /// What the client gets once the input method hands an emulated key back.
+    pub emulate: Option<Vec<ChordSpec>>,
 }
 
 /// Events sent from compositor to Emacs.

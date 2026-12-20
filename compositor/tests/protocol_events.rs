@@ -147,6 +147,7 @@ fn every_event() -> Vec<Event> {
             utf8: Some("a".into()),
             surface_id: 7,
             mods: Modifiers::default(),
+            emulate: None,
         }),
         Event::Key(TextInputKey {
             keycode: 36,
@@ -154,6 +155,7 @@ fn every_event() -> Vec<Event> {
             utf8: None,
             surface_id: 7,
             mods: vec![Modifier::Control, Modifier::Meta].into(),
+            emulate: None,
         }),
         Event::InterceptedCommand { key: "s-d".into() },
         Event::OutputConfigChanged {

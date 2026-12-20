@@ -224,6 +224,7 @@ mod tests {
                                 utf8: Some(format!("u{key}")),
                                 surface_id: 1000 + u64::from(key),
                                 mods: Default::default(),
+                                emulate: None,
                             }),
                         );
                         if repeat_enabled {

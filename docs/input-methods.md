@@ -175,6 +175,8 @@ intercepting from `unread-command-events` and shows its guidance in the echo
 area. The text it composes in the buffer is mirrored to the client as preedit.
 When it returns, the result is committed and the keys it handed back are typed
 into the client (text through the method again, other keys replayed by keycode).
+A key with an entry in `ewm-surface-emulate-keys` goes to the input method
+first, and the client receives its emulation when the method hands it back.
 A field deactivating mid-composition aborts it. A minibuffer the input method
 reads from keeps it: the preedit is cleared for the read and shown again after.
 

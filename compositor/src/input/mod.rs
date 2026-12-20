@@ -23,8 +23,9 @@
 //!
 //! 5. **Text input intercept**: When requested by Lisp and an active text-input surface matches
 //!    keyboard focus, printable keys are redirected to Emacs for input-method translation, except
-//!    under hyper or alt, which no input method reads. Stale/global intercept state must not
-//!    blackhole unrelated clients.
+//!    under hyper or alt, which no input method reads. An emulated key goes to the input method
+//!    too, with its emulation for Lisp to send once the method hands the key back. Stale/global
+//!    intercept state must not blackhole unrelated clients.
 //!
 //! 6. **VT switching**: Ctrl+Alt+F1-F12 arrive as XF86Switch_VT_N keysyms.
 //!
@@ -110,6 +111,7 @@ pub enum KeyAction {
         keysym: u32,
         utf8: Option<String>,
         mods: Modifiers,
+        emulate: Option<Vec<ChordSpec>>,
     },
     /// VT switch (Ctrl+Alt+F1-F12)
     VtSwitch(i32),
@@ -852,6 +854,7 @@ impl State {
                 keysym,
                 utf8,
                 mods,
+                emulate,
             } => {
                 let repeat = InterceptRepeat::TextInput(TextInputKey {
                     keycode,
@@ -859,6 +862,7 @@ impl State {
                     utf8,
                     surface_id,
                     mods,
+                    emulate,
                 });
                 let repeats = self.key_repeats(keycode);
                 self.intercept(repeat, repeats);
@@ -2077,7 +2081,9 @@ fn decode_vt_switch(modified_raw: u32) -> Option<i32> {
 /// Pure classification of a keyboard event. Reads no compositor state, the caller
 /// resolves the `KeyRouting` and applies side effects. Precedence: a VT keysym, then
 /// the first in-scope binding with a surface-scoped one preferred under the fullscreen
-/// gate, then text input, then a forward to the client. Releases always forward.
+/// gate, then text input, then a forward to the client. An emulation yields to text
+/// input and rides along, sent once the input method hands the key back. Releases
+/// always forward.
 pub fn classify_key(
     intercepted_keys: &[InterceptedKey],
     routing: KeyRouting,
@@ -2106,6 +2112,27 @@ pub fn classify_key(
         return KeyAction::VtSwitch(vt);
     }
 
+    // No input method reads a key under hyper or alt.
+    let text_input = |emulate: Option<&Vec<ChordSpec>>| {
+        let surface_id = text_input_surface?;
+        if focus_on_emacs
+            || key_changes_modifiers
+            || mods.has(Modifier::Hyper)
+            || mods.has(Modifier::Alt)
+        {
+            return None;
+        }
+        let utf8 = xkb::keysym_to_utf8(modified);
+        let utf8 = (!utf8.is_empty() && !utf8.chars().all(char::is_control)).then_some(utf8);
+        Some(KeyAction::TextInput {
+            surface_id,
+            keysym: keysym_raw,
+            utf8,
+            mods: *mods,
+            emulate: emulate.cloned(),
+        })
+    };
+
     if let Some(ik) = find_binding(intercepted_keys, focused_surface_id, |ik| {
         ik.matches(keysym_raw, modified_raw, mods)
     }) {
@@ -2119,10 +2146,12 @@ pub fn classify_key(
                 repeat: ik.repeat,
             },
             _ if focus_on_emacs => KeyAction::Forward,
-            InterceptDispatch::Emulate(keys) => KeyAction::Bound {
-                bound: Bound::Emulate { keys: keys.clone() },
-                repeat: ik.repeat,
-            },
+            InterceptDispatch::Emulate(keys) => {
+                text_input(Some(keys)).unwrap_or_else(|| KeyAction::Bound {
+                    bound: Bound::Emulate { keys: keys.clone() },
+                    repeat: ik.repeat,
+                })
+            }
             InterceptDispatch::Keyboard => KeyAction::KeyboardRedirect(keysym_raw),
             InterceptDispatch::Command => KeyAction::Bound {
                 bound: Bound::Command {
@@ -2133,24 +2162,7 @@ pub fn classify_key(
         };
     }
 
-    // No input method reads a key under hyper or alt.
-    if let Some(surface_id) = text_input_surface
-        && !focus_on_emacs
-        && !key_changes_modifiers
-        && !mods.has(Modifier::Hyper)
-        && !mods.has(Modifier::Alt)
-    {
-        let utf8 = xkb::keysym_to_utf8(modified);
-        let utf8 = (!utf8.is_empty() && !utf8.chars().all(char::is_control)).then_some(utf8);
-        return KeyAction::TextInput {
-            surface_id,
-            keysym: keysym_raw,
-            utf8,
-            mods: *mods,
-        };
-    }
-
-    KeyAction::Forward
+    text_input(None).unwrap_or(KeyAction::Forward)
 }
 
 /// Check for an active constraint on `surface` at `pos_within_surface`.
