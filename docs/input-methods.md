@@ -172,7 +172,8 @@ sequences compose the way they do in Emacs. A text key queues an
 `ewm-im--key` special event. Its handler calls `input-method-function`
 in the surface buffer, where the method reads the keys the compositor keeps
 intercepting from `unread-command-events` and shows its guidance in the echo
-area. The text it composes in the buffer is mirrored to the client as preedit.
+area. What it shows in the buffer, its text and the strings of its overlays, is
+mirrored to the client as preedit.
 When it returns, the result is committed and the keys it handed back are typed
 into the client (text through the method again, other keys replayed by keycode).
 A key with an entry in `ewm-surface-emulate-keys` goes to the input method

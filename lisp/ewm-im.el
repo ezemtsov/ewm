@@ -203,6 +203,22 @@ Value is (SURFACE-ID TEXT CURSOR ANCHOR); CURSOR/ANCHOR are byte offsets."
   "Non-nil while the input method reads from a minibuffer of its own."
   (> (minibuffer-depth) ewm-im--depth))
 
+(defun ewm-im--shown-text ()
+  "Return the buffer text with the strings its overlays show around it."
+  (let ((text (buffer-substring-no-properties (point-min) (point-max)))
+        strings)
+    (dolist (overlay (overlays-in (point-min) (point-max)))
+      (pcase-dolist (`(,prop . ,pos) `((before-string . ,(overlay-start overlay))
+                                       (after-string . ,(overlay-end overlay))))
+        (when-let* ((string (overlay-get overlay prop)))
+          (push (cons (- pos (point-min)) string) strings))))
+    ;; From the end, so earlier offsets stay valid.
+    (pcase-dolist (`(,at . ,string) (sort strings (lambda (a b) (> (car a) (car b)))))
+      (setq text (concat (substring text 0 at)
+                         (substring-no-properties string)
+                         (substring text at))))
+    text))
+
 (defun ewm-im--preedit-sync (&rest _)
   "Show the client what the input method composed so far."
   (when-let* ((surface-id ewm-im--composing)
@@ -210,8 +226,7 @@ Value is (SURFACE-ID TEXT CURSOR ANCHOR); CURSOR/ANCHOR are byte offsets."
     ;; A client losing the keyboard to the method's minibuffer may keep the preedit as text.
     (let ((text (if (ewm-im--reading-p)
                     ""
-                  (with-current-buffer buf
-                    (buffer-substring-no-properties (point-min) (point-max))))))
+                  (with-current-buffer buf (ewm-im--shown-text)))))
       (unless (equal text ewm-im--preedit)
         (setq ewm-im--preedit text)
         (ewm-im-preedit text surface-id)))))
