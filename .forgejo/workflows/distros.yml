@@ -12,14 +12,14 @@ on:
       - nix/distro-test.nix
       - tests/ewm-distro-tests.el
 
-# Runs queue, the modules of one run must not reach the tests or the release of another.
+# Runs queue, the bundles of one run must not reach the tests or the release of another.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
 jobs:
-  module:
-    name: module ${{ matrix.arch }}
+  bundle:
+    name: bundle ${{ matrix.arch }}
     runs-on: aasgard
     timeout-minutes: 60
     strategy:
@@ -27,21 +27,21 @@ jobs:
         arch: [x86_64, aarch64]
     defaults:
       run:
-        working-directory: ${{ env.CI_STATE }}/module-${{ matrix.arch }}
+        working-directory: ${{ env.CI_STATE }}/bundle-${{ matrix.arch }}
     steps:
       - name: checkout
         working-directory: ${{ github.workspace }}
         run: |
-          git init -q "$CI_STATE/module-${{ matrix.arch }}" && cd "$_"
+          git init -q "$CI_STATE/bundle-${{ matrix.arch }}" && cd "$_"
           git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
           git checkout -qfB ci FETCH_HEAD
           git clean -qfdx
       - name: build
-        run: nix run -L .#portable-module-${{ matrix.arch }}
+        run: nix run -L .#bundle-${{ matrix.arch }}
 
   distro:
     name: ${{ matrix.distro }}
-    needs: module
+    needs: bundle
     runs-on: aasgard
     timeout-minutes: 60
     strategy:
@@ -61,7 +61,7 @@ jobs:
           git clean -qfdx
       - name: start
         run: |
-          cp "$CI_STATE/module-x86_64/ewm-core-x86_64.so" .
+          cp "$CI_STATE/bundle-x86_64/ewm-x86_64.tar.gz" .
           nix run -L .#distro-test-${{ matrix.distro }}
 
   # The files that the tests ran, attached to a draft that a person publishes.
@@ -72,8 +72,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: draft
-        working-directory: ${{ env.CI_STATE }}/module-x86_64
+        working-directory: ${{ env.CI_STATE }}/bundle-x86_64
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASES: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/releases
-        run: nix run .#draft-release -- ewm-core-x86_64.so ../module-aarch64/ewm-core-aarch64.so
+        run: nix run .#draft-release -- ewm-x86_64.tar.gz ../bundle-aarch64/ewm-aarch64.tar.gz

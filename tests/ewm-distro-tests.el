@@ -3,7 +3,7 @@
 ;; Run by nix/distro-test.nix inside a container of each distribution, in the
 ;; Emacs that the launcher started:
 ;;
-;;   resources/ewm -l tests/ewm-distro-tests.el -f ewm-distro-tests-run
+;;   ewm -l /ewm-distro-tests.el -f ewm-distro-tests-run
 
 (require 'lisp-mnt)
 (require 'seq)

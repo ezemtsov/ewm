@@ -1,13 +1,14 @@
-# The module is built once for each architecture as the release ships it, then
-# one test is mapped over distributions: in a container of each, start EWM in
-# its own Emacs with that module. A distribution is an image and the command
-# that installs Emacs and the libraries there.
+# The bundle is built once for each architecture as the release ships it: the
+# module, the Lisp and the session files under usr, where a package puts them.
+# Then one test is mapped over distributions: in a container of each, unpack
+# the bundle and start EWM in its own Emacs. A distribution is an image and the
+# command that installs Emacs and the libraries there.
 #
-#   nix run .#portable-module-ARCH    leaves ewm-core-ARCH.so in the directory
-#   nix run .#distro-test-NAME        reads ewm-core-x86_64.so from there
+#   nix run .#bundle-ARCH             leaves ewm-ARCH.tar.gz in the directory
+#   nix run .#distro-test-NAME        reads ewm-x86_64.tar.gz from there
 #   nix run .#draft-release FILE...   attaches them to a draft release, in the workflow
 #
-# The aarch64 module is cross-compiled and never run.
+# The aarch64 bundle is cross-compiled and never run.
 #
 # The container runs in a machine that lends it a seat and a GPU, as the
 # session test does. It needs the network, KVM and a render node, run the
@@ -63,8 +64,8 @@ let
   };
 
   test = ''
-    EWM_MODULE_PATH=/ewm-core-x86_64.so EMACSLOADPATH=/src/lisp: \
-      /src/resources/ewm -l /src/tests/ewm-distro-tests.el -f ewm-distro-tests-run
+    tar -xzf /ewm-x86_64.tar.gz -C /
+    ewm -l /ewm-distro-tests.el -f ewm-distro-tests-run
   '';
 
   # An architecture by its names in Debian, GNU and Rust.
@@ -114,7 +115,22 @@ let
       . "$HOME/.cargo/env"
       SYSTEM_DEPS_LIBDISPLAY_INFO_LINK=static cargo build --manifest-path /src/compositor/Cargo.toml \
         --release --locked --features screencast --target ${rust} --config "target.${rust}.linker='${gnu}-gcc'"
-      cp /target/${rust}/release/libewm_core.so /out/ewm-core-${cpu}.so
+    '';
+
+  # Every Emacs has site-lisp/ewm on its load path, the module is linked there since share takes no binaries.
+  stage =
+    cpu:
+    { rust, ... }:
+    ''
+      mkdir /stage && cd /stage
+      install -Dm755 /target/${rust}/release/libewm_core.so usr/lib/ewm/ewm-core.so
+      install -Dm644 -t usr/share/emacs/site-lisp/ewm /src/lisp/*.el
+      ln -sr usr/lib/ewm/ewm-core.so usr/share/emacs/site-lisp/ewm
+      install -Dm755 -t usr/bin /src/resources/ewm /src/resources/ewm-session
+      install -Dm644 -t usr/lib/systemd/user /src/resources/ewm.service /src/resources/ewm-shutdown.target
+      install -Dm644 -t usr/share/wayland-sessions /src/resources/ewm.desktop
+      install -Dm644 -t usr/share/xdg-desktop-portal /src/resources/ewm-portals.conf
+      tar -czf /out/ewm-${cpu}.tar.gz usr
     '';
 
   # NAME runs SCRIPT in a container of IMAGE with FLAGS, between the driver lines BEFORE and AFTER.
@@ -155,7 +171,7 @@ let
           ${before}
           machine.succeed(
               "podman run --rm --network host --log-driver none --env DEBIAN_FRONTEND=noninteractive"
-              " --volume ${src}:/src:ro --volume ${writeText "${name}.sh" script}:/script:ro ${flags}"
+              " --volume ${writeText "${name}.sh" script}:/script:ro ${flags}"
               " ${image} sh -eu /script >&2",
               timeout=3000,
           )
@@ -195,13 +211,13 @@ in
 }
 // lib.mapAttrs' (
   cpu: names:
-  lib.nameValuePair "portable-module-${cpu}" (
-    run "portable-module-${cpu}" {
+  lib.nameValuePair "bundle-${cpu}" (
+    run "bundle-${cpu}" {
       image = distros.debian.image;
-      script = build cpu names;
-      flags = "--env CARGO_TARGET_DIR=/target --volume /out:/out";
+      script = build cpu names + stage cpu names;
+      flags = "--env CARGO_TARGET_DIR=/target --volume ${src}:/src:ro --volume /out:/out";
       before = ''machine.succeed("mkdir /out")'';
-      after = ''machine.copy_from_machine("/out/ewm-core-${cpu}.so")'';
+      after = ''machine.copy_from_machine("/out/ewm-${cpu}.tar.gz")'';
     }
   )
 ) architectures
@@ -212,16 +228,17 @@ in
     run "distro-test-${name}" {
       inherit image;
       script = setup + test;
-      # The seat and the devices of the machine.
+      # The seat and the devices of the machine. The bundle and the test file are all of EWM that the container sees.
       flags = lib.concatStringsSep " " [
         "--privileged"
         "--volume /run/seatd.sock:/run/seatd.sock"
         "--volume /run/udev:/run/udev:ro"
-        "--volume /ewm-core-x86_64.so:/ewm-core-x86_64.so:ro"
+        "--volume /ewm-x86_64.tar.gz:/ewm-x86_64.tar.gz:ro"
+        "--volume ${../tests/ewm-distro-tests.el}:/ewm-distro-tests.el:ro"
         "--env LIBSEAT_BACKEND=seatd"
         "--env XDG_RUNTIME_DIR=/tmp"
       ];
-      before = ''machine.copy_from_host("ewm-core-x86_64.so", "/ewm-core-x86_64.so")'';
+      before = ''machine.copy_from_host("ewm-x86_64.tar.gz", "/ewm-x86_64.tar.gz")'';
     }
   )
 ) distros
