@@ -1,6 +1,6 @@
 name: Distributions
 
-# On a version tag, where a green run drafts the release, by hand, and on a change to the tests themselves.
+# By hand, on a change to the tests themselves, and on a version tag, where a green run drafts the release.
 on:
   workflow_dispatch:
   push:
@@ -9,10 +9,11 @@ on:
   pull_request:
     paths:
       - .forgejo/workflows/distros.yml
+      - distros/**
       - nix/distro-test.nix
       - tests/ewm-distro-tests.el
 
-# Runs queue, the bundles of one run must not reach the tests or the release of another.
+# Runs queue, the files of one run must not reach the tests or the release of another.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -39,9 +40,29 @@ jobs:
       - name: build
         run: nix run -L .#bundle-${{ matrix.arch }}
 
+  packages:
+    needs: bundle
+    runs-on: aasgard
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: ${{ env.CI_STATE }}/packages
+    steps:
+      - name: checkout
+        working-directory: ${{ github.workspace }}
+        run: |
+          git init -q "$CI_STATE/packages" && cd "$_"
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -qfB ci FETCH_HEAD
+          git clean -qfdx
+      - name: build
+        run: |
+          cp "$CI_STATE/bundle-x86_64/ewm-x86_64.tar.gz" .
+          nix run -L .#packages
+
   distro:
     name: ${{ matrix.distro }}
-    needs: bundle
+    needs: packages
     runs-on: aasgard
     timeout-minutes: 60
     strategy:
@@ -61,10 +82,10 @@ jobs:
           git clean -qfdx
       - name: start
         run: |
-          cp "$CI_STATE/bundle-x86_64/ewm-x86_64.tar.gz" .
+          cp "$CI_STATE"/packages/*.{deb,rpm,pkg.tar.zst} .
           nix run -L .#distro-test-${{ matrix.distro }}
 
-  # The files that the tests ran, attached to a draft that a person publishes.
+  # The files of the green run, attached to a draft that a person publishes.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: distro
@@ -76,4 +97,6 @@ jobs:
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASES: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/releases
-        run: nix run .#draft-release -- ewm-x86_64.tar.gz ../bundle-aarch64/ewm-aarch64.tar.gz
+        run: >
+          nix run .#draft-release -- ewm-x86_64.tar.gz ../bundle-aarch64/ewm-aarch64.tar.gz
+          ../packages/*.{deb,rpm,pkg.tar.zst}

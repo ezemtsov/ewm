@@ -1,14 +1,14 @@
-# The bundle is built once for each architecture as the release ships it: the
-# module, the Lisp and the session files under usr, where a package puts them.
-# Then one test is mapped over distributions: in a container of each, unpack
-# the bundle and start EWM in its own Emacs. A distribution is an image and the
-# command that installs Emacs and the libraries there.
+# A release is a bundle for each architecture and a package for each distribution
+# family. The bundle holds the module, the Lisp and the session files under usr,
+# the recipe in distros wraps it into the package. One test is mapped over
+# distributions: in a container of each, install its package and start the session.
 #
 #   nix run .#bundle-ARCH             leaves ewm-ARCH.tar.gz in the directory
-#   nix run .#distro-test-NAME        reads ewm-x86_64.tar.gz from there
+#   nix run .#packages                reads ewm-x86_64.tar.gz from there, leaves the packages
+#   nix run .#distro-test-NAME        reads the package of its family from there
 #   nix run .#draft-release FILE...   attaches them to a draft release, in the workflow
 #
-# The aarch64 bundle is cross-compiled and never run.
+# The aarch64 bundle is cross-compiled and never run, and has no packages.
 #
 # The container runs in a machine that lends it a seat and a GPU, as the
 # session test does. It needs the network, KVM and a render node, run the
@@ -24,49 +24,74 @@
   src,
 }:
 let
-  distros = {
-    arch = {
-      image = "docker.io/library/archlinux:latest";
-      setup = ''
-        pacman -Syu --noconfirm --needed emacs-wayland \
-          glib2 libinput libpipewire libxkbcommon mesa seatd systemd-libs wayland
+  version = lib.versions.majorMinor (lib.importTOML ../compositor/Cargo.toml).package.version;
+
+  # Stable releases, a moving tag breaks a release for a reason outside of it. Arch has none,
+  # hence an image of one day and the packages of the same day. The archive that holds them is slow
+  # at times, where pacman would give up.
+  images = {
+    arch = "docker.io/library/archlinux:base-20261220.0.641360";
+    debian = "docker.io/library/debian:trixie";
+    fedora = "registry.fedoraproject.org/fedora:45";
+    ubuntu = "docker.io/library/ubuntu:26.04";
+  };
+  archMirror = "echo 'Server = https://archive.archlinux.org/repos/2026/12/20/$repo/os/$arch' > /etc/pacman.d/mirrorlist";
+
+  # A family is the file that its recipe makes of the bundle, the command that makes it in /out and
+  # the command that installs it, with what the check of the screen cast needs and the package leaves out.
+  # A recipe names its version, a stale one makes another file and the run fails.
+  families = {
+    arch = rec {
+      file = "ewm-${version}-1-x86_64.pkg.tar.zst";
+      # makepkg refuses to run as root.
+      build = ''
+        ${archMirror}
+        pacman -Sy --noconfirm --disable-download-timeout fakeroot
+        useradd build
+        install -d -o build /build
+        cp /distros/arch/PKGBUILD /build
+        cp /ewm-x86_64.tar.gz /build/ewm-${version}-x86_64.tar.gz
+        su build -c 'cd /build && makepkg -d'
+        cp /build/*.pkg.tar.zst /out
+      '';
+      install = ''
+        ${archMirror}
+        pacman -Sy --noconfirm --disable-download-timeout wireplumber xdg-desktop-portal-gnome gst-plugin-pipewire
+        pacman -U --noconfirm --disable-download-timeout /${file}
       '';
     };
 
-    debian = {
-      image = "docker.io/library/debian:trixie";
-      setup = ''
+    debian = rec {
+      file = "ewm_${version}-1_amd64.deb";
+      build = ''
         apt-get update
-        apt-get install -y --no-install-recommends emacs-pgtk \
-          libegl1 libgbm1 libgl1-mesa-dri libglib2.0-0t64 libinput10 libpipewire-0.3-0 libseat1 libudev1 \
-          libwayland-server0 libxkbcommon0
+        mkdir /build
+        tar -xzf /ewm-x86_64.tar.gz -C /build
+        cp -r /distros/debian /build
+        apt-get build-dep -y /build
+        cd /build
+        dpkg-buildpackage -b -us -uc
+        cp /*.deb /out
       '';
-    };
-
-    fedora = {
-      image = "registry.fedoraproject.org/fedora:latest";
-      setup = ''
-        dnf install -y emacs \
-          glib2 libinput libseat libwayland-server libxkbcommon mesa-dri-drivers mesa-libEGL mesa-libgbm \
-          pipewire-libs systemd-libs
-      '';
-    };
-
-    ubuntu = {
-      image = "docker.io/library/ubuntu:26.04";
-      setup = ''
+      install = ''
         apt-get update
-        apt-get install -y --no-install-recommends emacs-pgtk \
-          libegl1 libgbm1 libgl1-mesa-dri libglib2.0-0t64 libinput10 libpipewire-0.3-0 libseat1 libudev1 \
-          libwayland-server0 libxkbcommon0
+        apt-get install -y /${file}
+        apt-get install -y --no-install-recommends xdg-desktop-portal-gnome gstreamer1.0-pipewire gstreamer1.0-tools
+      '';
+    };
+
+    fedora = rec {
+      file = "ewm-${version}-1.fc45.x86_64.rpm";
+      build = ''
+        dnf install -y rpm-build
+        rpmbuild -bb --define "_sourcedir /" --define "_rpmdir /out" \
+          --define "_build_name_fmt %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm" /distros/fedora/ewm.spec
+      '';
+      install = ''
+        dnf install -y /${file} pipewire-gstreamer
       '';
     };
   };
-
-  test = ''
-    tar -xzf /ewm-x86_64.tar.gz -C /
-    ewm -l /ewm-distro-tests.el -f ewm-distro-tests-run
-  '';
 
   # An architecture by its names in Debian, GNU and Rust.
   architectures = {
@@ -85,7 +110,7 @@ let
   # Debian 13 has the oldest libraries a release supports. It ships Rust 1.85 where the
   # build needs 1.88, and libdisplay-info as a shared library only, whose name differs
   # between distributions. Every architecture builds as a cross one.
-  build =
+  compile =
     cpu:
     {
       debian,
@@ -140,16 +165,9 @@ let
       tar -czf /out/ewm-${cpu}.tar.gz usr
     '';
 
-  # NAME runs SCRIPT in a container of IMAGE with FLAGS, between the driver lines BEFORE and AFTER.
+  # NAME runs the driver lines SCRIPT in a machine with podman, a seat and a GPU.
   run =
-    name:
-    {
-      image,
-      script,
-      flags ? "",
-      before ? "",
-      after ? "",
-    }:
+    name: script:
     let
       machine = testers.runNixOSTest {
         inherit name;
@@ -172,17 +190,9 @@ let
           };
           systemd.targets.network-online.wantedBy = [ "multi-user.target" ];
         };
-        # The output of the container goes to the console, which the driver logs as it comes.
         testScript = ''
           machine.wait_for_unit("network-online.target")
-          ${before}
-          machine.succeed(
-              "podman run --rm --network host --log-driver none --env DEBIAN_FRONTEND=noninteractive"
-              " --volume ${writeText "${name}.sh" script}:/script:ro ${flags}"
-              " ${image} sh -eu /script >&2",
-              timeout=3000,
-          )
-          ${after}
+          ${script}
         '';
       };
     in
@@ -198,6 +208,24 @@ let
           ${machine.driver}/bin/nixos-test-driver "$@"
       '';
     };
+
+  # The driver line that runs SCRIPT in a container of IMAGE with FLAGS.
+  # The output of the container goes to the console, which the driver logs as it comes.
+  container =
+    {
+      image,
+      script,
+      flags,
+    }:
+    ''
+      machine.succeed(
+          "podman run --network host --log-driver none --env DEBIAN_FRONTEND=noninteractive"
+          " --volume ${writeText "script.sh" script}:/script:ro ${flags}"
+          " ${image} sh -eu /script >&2",
+          timeout=3000,
+      )
+    '';
+
 in
 {
   # The workflow passes the token, the releases URL of the repository and the tag.
@@ -215,37 +243,85 @@ in
       done
     '';
   };
+
+  packages = run "packages" ''
+    machine.succeed("mkdir /out")
+    machine.copy_from_host("ewm-x86_64.tar.gz", "/ewm-x86_64.tar.gz")
+    ${lib.concatStrings (
+      lib.mapAttrsToList (
+        family:
+        { file, build, ... }:
+        container {
+          image = images.${family};
+          script = build;
+          flags = "--rm --volume /ewm-x86_64.tar.gz:/ewm-x86_64.tar.gz:ro --volume ${../distros}:/distros:ro --volume /out:/out";
+        }
+        + ''
+          machine.copy_from_machine("/out/${file}")
+        ''
+      ) families
+    )}
+  '';
 }
 // lib.mapAttrs' (
   cpu: names:
   lib.nameValuePair "bundle-${cpu}" (
-    run "bundle-${cpu}" {
-      image = distros.debian.image;
-      script = build cpu names + stage cpu names;
-      flags = "--env CARGO_TARGET_DIR=/target --volume ${src}:/src:ro --volume /out:/out";
-      before = ''machine.succeed("mkdir /out")'';
-      after = ''machine.copy_from_machine("/out/ewm-${cpu}.tar.gz")'';
-    }
+    run "bundle-${cpu}" ''
+      machine.succeed("mkdir /out")
+      ${container {
+        image = images.debian;
+        script = compile cpu names + stage cpu names;
+        flags = "--rm --env CARGO_TARGET_DIR=/target --volume ${src}:/src:ro --volume /out:/out";
+      }}
+      machine.copy_from_machine("/out/ewm-${cpu}.tar.gz")
+    ''
   )
 ) architectures
 // lib.mapAttrs' (
   name:
-  { image, setup }:
+  { file, install, ... }:
   lib.nameValuePair "distro-test-${name}" (
-    run "distro-test-${name}" {
-      inherit image;
-      script = setup + test;
-      # The seat and the devices of the machine. The bundle and the test file are all of EWM that the container sees.
-      flags = lib.concatStringsSep " " [
-        "--privileged"
-        "--volume /run/seatd.sock:/run/seatd.sock"
-        "--volume /run/udev:/run/udev:ro"
-        "--volume /ewm-x86_64.tar.gz:/ewm-x86_64.tar.gz:ro"
-        "--volume ${../tests/ewm-distro-tests.el}:/ewm-distro-tests.el:ro"
-        "--env LIBSEAT_BACKEND=seatd"
-        "--env XDG_RUNTIME_DIR=/tmp"
-      ];
-      before = ''machine.copy_from_host("ewm-x86_64.tar.gz", "/ewm-x86_64.tar.gz")'';
-    }
+    run "distro-test-${name}" ''
+      machine.copy_from_host("${file}", "/${file}")
+      ${container {
+        image = images.${name};
+        script = install;
+        flags = "--name installed --volume /${file}:/${file}:ro";
+      }}
+      machine.succeed("podman commit installed installed >&2")
+
+      # PipeWire refuses root, hence a user, who reaches the seat of the machine. RealtimeKit
+      # answers nobody in a container, and the portal would wait for it.
+      # The package and the test file are all of EWM that the container sees.
+      machine.succeed(
+          "chmod o+rw /run/seatd.sock",
+          "podman run --detach --name session --systemd=always --privileged"
+          " --volume /run/seatd.sock:/seatd.sock --env SEATD_SOCK=/seatd.sock --env LIBSEAT_BACKEND=seatd"
+          " --volume ${../tests/ewm-distro-tests.el}:/ewm-distro-tests.el:ro --env XDG_RUNTIME_DIR=/run/user/1100"
+          " installed sh -c 'systemctl mask rtkit-daemon.service && exec /usr/lib/systemd/systemd'",
+      )
+
+      def session(command, flags="--user alice"):
+          return f"podman exec {flags} session {command}"
+
+      def check(form):
+          """Evaluate FORM in the session, a check that returns its PASS line or signals."""
+          out = machine.succeed(session(f"emacsclient --eval '{form}'"), timeout=120)
+          print(out)
+          assert out.startswith('"PASS '), f"{form}: {out!r}"
+
+      try:
+          machine.succeed(session("useradd --create-home --uid 1100 alice", ""))
+          machine.wait_until_succeeds(session("loginctl enable-linger alice", ""), timeout=120)
+          machine.wait_until_succeeds(session("systemctl --user is-active default.target"), timeout=120)
+          machine.succeed(session("ewm-session", "--user alice --detach"))
+          machine.wait_until_succeeds(session("emacsclient --eval '(load \"/ewm-distro-tests.el\")'"), timeout=120)
+          check("(ewm-distro-tests-run)")
+          check("(ewm-distro-tests-cast)")
+          # The portal takes the cast from its GNOME backend, which takes it from EWM.
+          check("(ewm-distro-tests-portal)")
+      finally:
+          machine.execute(session("journalctl --no-pager >&2", ""))
+    ''
   )
-) distros
+) (families // { ubuntu = families.debian; })

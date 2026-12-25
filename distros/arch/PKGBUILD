@@ -1,0 +1,38 @@
+# Maintainer: Evgeny Zemtsov <eugene.zemtsov@gmail.com>
+
+pkgname=ewm
+pkgver=26.12
+pkgrel=1
+pkgdesc="Modern, fast Linux desktop environment based on Emacs"
+arch=(x86_64 aarch64)
+url="https://codeberg.org/ezemtsov/ewm"
+license=(GPL-3.0-or-later)
+depends=(
+  dbus
+  emacs-wayland
+  glib2
+  libinput
+  libpipewire
+  libxkbcommon
+  mesa
+  seatd
+  sh
+  systemd
+  wayland
+  xwayland-satellite
+)
+optdepends=(
+  'brightnessctl: brightness keys'
+  'gnome-keyring: secrets portal'
+  'wireplumber: volume and microphone keys, screen sharing'
+  'xdg-desktop-portal-gnome: screen sharing'
+  'xdg-desktop-portal-gtk: file chooser and other portals'
+)
+# Stripping would ship a module that no test ran.
+options=(!strip !debug)
+source=("ewm-$pkgver-$CARCH.tar.gz::$url/releases/download/v$pkgver/ewm-$CARCH.tar.gz")
+sha256sums=(SKIP)
+
+package() {
+  cp -a usr "$pkgdir"
+}

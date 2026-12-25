@@ -1,0 +1,7 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+# Stripping would ship a module that no test ran.
+override_dh_strip override_dh_dwz:

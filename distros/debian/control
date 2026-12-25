@@ -1,0 +1,31 @@
+Source: ewm
+Section: x11
+Priority: optional
+Maintainer: Evgeny Zemtsov <eugene.zemtsov@gmail.com>
+# Nothing compiles, dh_shlibdeps reads these to name the packages of the libraries.
+Build-Depends: debhelper-compat (= 13),
+               libgbm-dev,
+               libglib2.0-dev,
+               libinput-dev,
+               libpipewire-0.3-dev,
+               libseat-dev,
+               libudev-dev,
+               libwayland-dev,
+               libxkbcommon-dev
+Standards-Version: 4.7.2
+Homepage: https://codeberg.org/ezemtsov/ewm
+
+Package: ewm
+Architecture: amd64 arm64
+Depends: ${shlibs:Depends},
+         ${misc:Depends},
+         dbus-user-session,
+         emacs-pgtk,
+         libegl1,
+         libgl1-mesa-dri,
+         systemd
+Recommends: brightnessctl, gnome-keyring, pipewire, wireplumber, xdg-desktop-portal-gtk
+Suggests: xdg-desktop-portal-gnome
+Description: Modern, fast Linux desktop environment based on Emacs
+ EWM is a Wayland compositor that runs inside Emacs. Applications live in
+ buffers, and Emacs windows, frames and key bindings manage them.
