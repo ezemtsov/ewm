@@ -113,6 +113,13 @@ let
 
       curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --target ${rust}
       . "$HOME/.cargo/env"
+
+      # GTK before 4.20 binds linux-dmabuf at any version and crashes without main_device, which 6 drops.
+      cargo fetch --manifest-path /src/compositor/Cargo.toml --locked --target ${rust}
+      dmabuf=$(echo "$HOME"/.cargo/git/checkouts/smithay-*/*/src/wayland/dmabuf/mod.rs)
+      sed -i 's/default_feedback.is_some() { 6 }/default_feedback.is_some() { 5 }/' "$dmabuf"
+      grep -q 'default_feedback.is_some() { 5 }' "$dmabuf"
+
       SYSTEM_DEPS_LIBDISPLAY_INFO_LINK=static cargo build --manifest-path /src/compositor/Cargo.toml \
         --release --locked --features screencast --target ${rust} --config "target.${rust}.linker='${gnu}-gcc'"
     '';
