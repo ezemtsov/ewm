@@ -5,7 +5,7 @@
 #
 #   nix run .#bundle-ARCH             leaves ewm-ARCH.tar.gz in the directory
 #   nix run .#packages                reads ewm-x86_64.tar.gz from there, leaves the packages
-#   nix run .#distro-test-NAME        reads the package of its family from there
+#   nix run .#distro-test-NAME        reads the package of its family from there, Gentoo builds its own
 #   nix run .#draft-release FILE...   attaches them to a draft release, in the workflow
 #
 # The aarch64 bundle is cross-compiled and never run, and has no packages.
@@ -34,6 +34,8 @@ let
     debian = "docker.io/library/debian:trixie";
     fedora = "registry.fedoraproject.org/fedora:45";
     ubuntu = "docker.io/library/ubuntu:26.04";
+    # Gentoo keeps neither an old tree nor the binaries of one.
+    gentoo = "docker.io/gentoo/stage3:amd64-desktop-systemd";
   };
   archMirror = "echo 'Server = https://archive.archlinux.org/repos/2026/12/20/$repo/os/$arch' > /etc/pacman.d/mirrorlist";
 
@@ -92,6 +94,39 @@ let
       '';
     };
   };
+
+  # Gentoo builds from source, its ebuild takes the tree of the run where it would fetch master.
+  gentoo.install = ''
+    # The console falls behind the machine under the lines of the compilers, and its last ones are lost.
+    printf '%s\n' 'FEATURES="getbinpkg -ipc-sandbox -network-sandbox -pid-sandbox -sandbox -usersandbox"' \
+      'MAKEOPTS="-j8"' 'EMERGE_DEFAULT_OPTS="--quiet-build"' >> /etc/portage/make.conf
+    emerge-webrsync --quiet
+    getuto
+    mkdir -p /etc/portage/package.use /etc/portage/package.accept_keywords /etc/portage/repos.conf
+    # The binary Mesa has no driver for the GPU of the machine.
+    printf '%s\n' 'app-editors/emacs dynamic-loading gui gtk -X' 'media-video/pipewire gstreamer' \
+      'media-libs/mesa VIDEO_CARDS: -* virgl' > /etc/portage/package.use/ewm
+    echo 'gui-wm/ewm **' > /etc/portage/package.accept_keywords/ewm
+
+    repo=/var/db/repos/local
+    mkdir -p $repo/gui-wm/ewm $repo/metadata $repo/profiles
+    echo local > $repo/profiles/repo_name
+    echo 'masters = gentoo' > $repo/metadata/layout.conf
+    printf '%s\n' '[local]' "location = $repo" > /etc/portage/repos.conf/local.conf
+    cp /src/distros/gentoo/* $repo/gui-wm/ewm
+    ebuild $repo/gui-wm/ewm/ewm-9999.ebuild manifest
+
+    emerge --oneshot dev-vcs/git
+    cp -r /src /tmp/ewm
+    cd /tmp/ewm
+    git init -q
+    git add -A
+    git -c user.name=test -c user.email=test@localhost commit -qm tree
+    chown -R portage:portage /tmp/ewm
+    EGIT_OVERRIDE_REPO_EZEMTSOV_EWM=file:///tmp/ewm emerge gui-wm/ewm media-libs/mesa media-video/wireplumber media-libs/gstreamer
+    # Gentoo leaves the start of PipeWire to the user.
+    systemctl --global enable pipewire.socket wireplumber.service
+  '';
 
   # An architecture by its names in Debian, GNU and Rust.
   architectures = {
@@ -277,51 +312,66 @@ in
     ''
   )
 ) architectures
-// lib.mapAttrs' (
-  name:
-  { file, install, ... }:
-  lib.nameValuePair "distro-test-${name}" (
-    run "distro-test-${name}" ''
-      machine.copy_from_host("${file}", "/${file}")
-      ${container {
-        image = images.${name};
-        script = install;
-        flags = "--name installed --volume /${file}:/${file}:ro";
-      }}
-      machine.succeed("podman commit installed installed >&2")
+//
+  lib.mapAttrs'
+    (
+      name:
+      {
+        install,
+        file ? null,
+        ...
+      }:
+      lib.nameValuePair "distro-test-${name}" (
+        run "distro-test-${name}" ''
+          ${lib.optionalString (file != null) ''machine.copy_from_host("${file}", "/${file}")''}
+          ${container {
+            image = images.${name};
+            script = install;
+            flags = "--name installed --volume ${
+              if file != null then "/${file}:/${file}" else "${src}:/src"
+            }:ro";
+          }}
+          machine.succeed("podman commit installed installed >&2")
 
-      # PipeWire refuses root, hence a user, who reaches the seat of the machine. RealtimeKit
-      # answers nobody in a container, and the portal would wait for it.
-      # The package and the test file are all of EWM that the container sees.
-      machine.succeed(
-          "chmod o+rw /run/seatd.sock",
-          "podman run --detach --name session --systemd=always --privileged"
-          " --volume /run/seatd.sock:/seatd.sock --env SEATD_SOCK=/seatd.sock --env LIBSEAT_BACKEND=seatd"
-          " --volume ${../tests/ewm-distro-tests.el}:/ewm-distro-tests.el:ro --env XDG_RUNTIME_DIR=/run/user/1100"
-          " installed sh -c 'systemctl mask rtkit-daemon.service && exec /usr/lib/systemd/systemd'",
+          # PipeWire refuses root, hence a user, who reaches the seat of the machine. RealtimeKit
+          # answers nobody in a container, and the portal would wait for it.
+          # The package and the test file are all of EWM that the container sees, the source too on Gentoo.
+          machine.succeed(
+              "chmod o+rw /run/seatd.sock",
+              "podman run --detach --name session --systemd=always --privileged"
+              " --volume /run/seatd.sock:/seatd.sock --env SEATD_SOCK=/seatd.sock --env LIBSEAT_BACKEND=seatd"
+              " --volume ${../tests/ewm-distro-tests.el}:/ewm-distro-tests.el:ro --env XDG_RUNTIME_DIR=/run/user/1100"
+              " installed sh -c 'systemctl mask rtkit-daemon.service && exec /usr/lib/systemd/systemd'",
+          )
+
+          def session(command, flags="--user alice"):
+              return f"podman exec {flags} session {command}"
+
+          def check(form):
+              """Evaluate FORM in the session, a check that returns its PASS line or signals."""
+              out = machine.succeed(session(f"emacsclient --eval '{form}'"), timeout=120)
+              print(out)
+              assert out.startswith('"PASS '), f"{form}: {out!r}"
+
+          try:
+              machine.succeed(session("useradd --create-home --uid 1100 alice", ""))
+              machine.wait_until_succeeds(session("loginctl enable-linger alice", ""), timeout=120)
+              machine.wait_until_succeeds(session("systemctl --user is-active default.target"), timeout=120)
+              machine.succeed(session("ewm-session", "--user alice --detach"))
+              machine.wait_until_succeeds(session("emacsclient --eval '(load \"/ewm-distro-tests.el\")'"), timeout=120)
+              check("(ewm-distro-tests-run)")
+              check("(ewm-distro-tests-cast)")
+              # The portal takes the cast from its GNOME backend, which takes it from EWM.
+              check("(ewm-distro-tests-portal)")
+          finally:
+              machine.execute(session("journalctl --no-pager >&2", ""))
+        ''
       )
-
-      def session(command, flags="--user alice"):
-          return f"podman exec {flags} session {command}"
-
-      def check(form):
-          """Evaluate FORM in the session, a check that returns its PASS line or signals."""
-          out = machine.succeed(session(f"emacsclient --eval '{form}'"), timeout=120)
-          print(out)
-          assert out.startswith('"PASS '), f"{form}: {out!r}"
-
-      try:
-          machine.succeed(session("useradd --create-home --uid 1100 alice", ""))
-          machine.wait_until_succeeds(session("loginctl enable-linger alice", ""), timeout=120)
-          machine.wait_until_succeeds(session("systemctl --user is-active default.target"), timeout=120)
-          machine.succeed(session("ewm-session", "--user alice --detach"))
-          machine.wait_until_succeeds(session("emacsclient --eval '(load \"/ewm-distro-tests.el\")'"), timeout=120)
-          check("(ewm-distro-tests-run)")
-          check("(ewm-distro-tests-cast)")
-          # The portal takes the cast from its GNOME backend, which takes it from EWM.
-          check("(ewm-distro-tests-portal)")
-      finally:
-          machine.execute(session("journalctl --no-pager >&2", ""))
-    ''
-  )
-) (families // { ubuntu = families.debian; })
+    )
+    (
+      families
+      // {
+        inherit gentoo;
+        ubuntu = families.debian;
+      }
+    )

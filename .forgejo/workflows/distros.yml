@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: [arch, debian, fedora, ubuntu]
+        distro: [arch, debian, fedora, gentoo, ubuntu]
     defaults:
       run:
         working-directory: ${{ env.CI_STATE }}/distro-${{ matrix.distro }}
