@@ -403,6 +403,8 @@ impl Ewm {
         let was_emacs = self.layout.has_frame(id);
         self.layout.detach_surface(id);
         self.reconcile_fullscreen();
+        // A float its request held on a hidden frame shows again.
+        self.refresh_primary_assignments();
         let output = self.remove_emacs_frame(id, active_close);
         self.queue_event(Event::Close { id });
         debug!(

@@ -963,3 +963,29 @@ fn a_hidden_float_stays_pinned_while_fullscreen_changes_hands() {
     ])
     .unwrap();
 }
+
+#[test]
+fn a_destroyed_surface_frees_its_float_for_the_other_views() {
+    check_ops(&[
+        Op::ApplyLayout {
+            output: 0,
+            frames: vec![frame(0, &[], None)],
+        },
+        Op::ApplyLayout {
+            output: 1,
+            frames: vec![frame(1, &[], None)],
+        },
+        Op::RequestFullscreen {
+            surface: 1,
+            on: true,
+        },
+        Op::Ack(1),
+        Op::ApplyLayout {
+            output: 1,
+            frames: vec![frame(3, &[(1, 3, VIEW_RECT), (2, 1, VIEW_RECT)], None)],
+        },
+        Op::RemoveOutput(0),
+        Op::DestroySurface(1),
+    ])
+    .unwrap();
+}
