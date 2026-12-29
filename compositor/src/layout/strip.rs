@@ -214,7 +214,7 @@ pub struct Frame {
     pub move_anim: Option<Animation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub floating_pos: Option<SizeFracPoint>,
-    /// The strip frame a fullscreen float belongs to, showing, sliding and moving with it.
+    /// The strip frame a pinned float shows, slides and moves with.
     #[serde(skip)]
     pub pinned_to: Option<u64>,
     /// The output this frame belongs to, which reclaims it on return.

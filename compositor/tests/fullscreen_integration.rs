@@ -1,6 +1,6 @@
 //! Client fullscreen requests are the compositor's call: a tiled view goes fullscreen, a float's
-//! view covers the output in place, pinned to the strip frame active then, and what the views show
-//! follows the client's commit.
+//! view covers the output in place, pinned to the strip frame active at the request, and what the
+//! views show follows the client's commit.
 
 use std::time::Duration;
 
@@ -146,8 +146,9 @@ fn views_follow_the_client_commit() {
 }
 
 /// A float stays a float, focused or not: its view covers the output on the commit that shows it
-/// fullscreen, pinned to the strip frame active then, and takes the focus from that frame. Its
-/// size and place are untouched when the client leaves fullscreen or the view leaves the layout.
+/// fullscreen, pinned to the strip frame active at the request, and takes the focus from that
+/// frame. Its size and place are untouched when the client leaves fullscreen or the view leaves
+/// the layout.
 #[test]
 fn float_fullscreens_in_place_over_the_active_frame() {
     let mut fix = fixture();
@@ -232,9 +233,9 @@ fn float_fullscreens_in_place_over_the_active_frame() {
     assert!(ewm.surfaces[&sid].fullscreen);
 }
 
-/// A fullscreen float is pinned to the strip frame it went fullscreen over: another frame coming
-/// to the front hides it, frame and views, its own frame brings it back with the focus, and
-/// focusing it brings its frame to the front.
+/// A fullscreen float stays with the strip frame it is pinned to: another frame coming to the
+/// front hides it, frame and views, its own frame brings it back with the focus, and focusing it
+/// brings its frame to the front.
 #[test]
 fn fullscreen_float_stays_with_its_frame() {
     let mut fix = fixture();
@@ -326,6 +327,27 @@ fn fullscreen_float_stays_with_its_frame() {
             .any(|event| matches!(event, Event::FrameShown { id: 500 })),
         "no frame_shown for the float"
     );
+}
+
+/// The request pins a float: after a switch to another frame before the client commits, the view
+/// goes fullscreen off screen, over the frame active at the request.
+#[test]
+fn float_pins_to_the_frame_active_at_the_request() {
+    let mut fix = fixture();
+    let (mut client, top, sid) = client(&mut fix);
+    fix.tile(OUTPUT, vec![tile(400, vec![]), tile(401, vec![])]);
+    fix.float(OUTPUT, vec![frame(500, vec![entry(7, sid)], Some(AT))]);
+    let output = fix.output(OUTPUT);
+
+    top.xdg_toplevel.set_fullscreen(None);
+    fix.roundtrip(&mut client);
+    assert_eq!(pinned_to(&fix, &output, 500), Some(400));
+    fix.ewm()
+        .set_focus_frame(401, FocusSource::Test, Notify::None);
+    fix.answer_configure(&mut client, &top);
+    assert!(fix.ewm_ref().layout.is_surface_fullscreen(sid));
+    assert_eq!(pinned_to(&fix, &output, 500), Some(400));
+    assert_eq!(presenting(&fix, &output), None);
 }
 
 /// A pinned float rides in its frame's slot: a frame switch slides it out with the frame and

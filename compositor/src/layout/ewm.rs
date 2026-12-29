@@ -540,7 +540,7 @@ impl Ewm {
         if !changed {
             return;
         }
-        // The views carry the request as a mark.
+        // A request pins a float at once.
         self.reconcile_fullscreen();
         self.refresh_primary_assignments();
         if self

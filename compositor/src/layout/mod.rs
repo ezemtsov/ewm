@@ -37,7 +37,7 @@ impl<'a> LayoutEntryLocation<'a> {
         self.frame_location().shown()
     }
 
-    /// Whether the entry is on screen once the pending fullscreen requests settle.
+    /// Whether the entry is on screen, a float about to be freed counting as free.
     pub(crate) fn settles_shown(&self) -> bool {
         self.frame_location().settles_shown()
     }
@@ -79,14 +79,10 @@ impl<'a> FrameLocation<'a> {
         }
     }
 
-    /// Whether the frame is on screen once the pending fullscreen requests settle: a float
-    /// pins to its frame while a view asks for fullscreen and is free otherwise.
+    /// Whether the frame is on screen, a pinned float with no view asked to be fullscreen counting
+    /// as free already.
     pub(crate) fn settles_shown(&self) -> bool {
-        if !self.floating {
-            return self.shown();
-        }
-        let strip = &self.monitor.strip;
-        !self.frame.requested() || strip.frame_of_float(self.frame) == strip.active_frame_id()
+        self.shown() || (self.floating && !self.frame.requested())
     }
 
     /// Screen x of the strip slot the frame rides in.
@@ -238,12 +234,13 @@ impl Monitor {
         self.floating.set_focused(self.active_float_shown() && keep);
     }
 
-    /// Keep each float pinned while its frame lasts, a fullscreen float falling back to the active
-    /// frame and a float with plain views dropping its pin.
+    /// Pin a float to its frame, or else the active one, while a view is fullscreen or asked to
+    /// be, free one whose views ask for nothing, and keep the pin of one without views while its
+    /// frame lasts.
     fn settle_pins(&mut self) {
         let strip = &self.strip;
         for float in self.floating.frames_mut() {
-            float.pinned_to = if float.fullscreen_entry().is_some() {
+            float.pinned_to = if float.fullscreen_entry().is_some() || float.requested() {
                 strip.frame_of_float(float)
             } else if float.has_views() {
                 None
@@ -705,7 +702,7 @@ impl Layout {
                 monitor.floating.add_frame(frame);
             }
         }
-        // A fullscreen float pins to the first strip frame as it appears.
+        // A float asked to be fullscreen pins to the first strip frame as it appears.
         monitor.settle_pins();
         self.settle_focus();
     }
@@ -1110,9 +1107,9 @@ impl Layout {
             .any(|monitor| monitor.presenting_fullscreen().is_some())
     }
 
-    /// Mark one view of each surface primary: its largest among the frames shown once the
-    /// requests settle, a view shown fullscreen counting the output while its surface asks for
-    /// it, ties broken by `order`.
+    /// Mark one view of each surface primary: its largest among the frames `settles_shown`
+    /// counts, a view shown fullscreen counting the output while its surface asks for it, ties
+    /// broken by `order`.
     pub(crate) fn assign_primaries(&mut self, order: &[Output]) {
         let mut best: HashMap<u64, (u64, LayoutEntryId)> = HashMap::new();
         let shown = order
@@ -1329,22 +1326,16 @@ impl Layout {
                 monitor.name
             );
             for frame in monitor.floating.frames() {
-                assert!(
-                    frame.pinned_to.is_none()
-                        || frame.fullscreen_entry().is_some()
-                        || !frame.has_views(),
-                    "float {} on {} is pinned while showing views, none fullscreen",
-                    frame.surface_id,
-                    monitor.name
-                );
-                assert!(
-                    frame.fullscreen_entry().is_none()
-                        || frame.pinned_to.is_some()
-                        || monitor.strip.frames().is_empty(),
-                    "fullscreen float {} on {} is pinned to no frame",
-                    frame.surface_id,
-                    monitor.name
-                );
+                if frame.has_views() {
+                    let held = frame.fullscreen_entry().is_some() || frame.requested();
+                    assert_eq!(
+                        frame.pinned_to.is_some(),
+                        held && !monitor.strip.frames().is_empty(),
+                        "the pin of float {} on {} does not follow its views",
+                        frame.surface_id,
+                        monitor.name
+                    );
+                }
                 assert!(
                     frame
                         .pinned_to

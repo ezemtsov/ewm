@@ -1,9 +1,10 @@
 //! The views of surfaces through layouts, fullscreen requests and client answers. Fullscreen is a
 //! per-surface bit set by requests and commands alone, shown once its client has committed it.
 //! Each strip frame shows one fullscreen view, a float counting for the frame it is over, and a
-//! float showing fullscreen pins to that frame and keeps the pin while parked. Until a client
-//! commits the buffer a layout asked for, the views of its surface keep presenting the one it has,
-//! the view that buffer was made for at its own size and the others covering their windows with it.
+//! float fullscreen or asked to be pins to that frame and keeps the pin while parked. Until a
+//! client commits the buffer a layout asked for, the views of its surface keep presenting the one
+//! it has, the view that buffer was made for at its own size and the others covering their windows
+//! with it.
 //! A commit answers a configure and draws none of its own, an activated change aside.
 //!
 //! Ported from niri's src/layout/tests.rs: the hints, the forced size and the answer op.
@@ -421,7 +422,7 @@ fn check(fix: &Fixture, model: &mut Model, clients: &Clients) -> Result<(), Test
                 "float {} marks the wrong view",
                 float.surface_id
             );
-            let pin = if mark.is_some() {
+            let pin = if mark.is_some() || model.requested.iter().any(|&sid| shows(float, sid)) {
                 model.frame_of_float(strip, float)
             } else if has_views(float) {
                 None
@@ -928,6 +929,37 @@ fn an_ack_without_a_buffer_between_fullscreen_requests() {
             entry_slot: 0,
             on: false,
         },
+    ])
+    .unwrap();
+}
+
+#[test]
+fn a_hidden_float_stays_pinned_while_fullscreen_changes_hands() {
+    check_ops(&[
+        Op::RequestFullscreen {
+            surface: 2,
+            on: true,
+        },
+        Op::ApplyLayout {
+            output: 1,
+            frames: vec![frame(1, &[], None)],
+        },
+        Op::Answer(2),
+        Op::ApplyLayout {
+            output: 0,
+            frames: vec![frame(2, &[(0, 1, VIEW_RECT), (1, 2, VIEW_RECT)], None)],
+        },
+        Op::ApplyLayout {
+            output: 0,
+            frames: vec![frame(0, &[], None)],
+        },
+        Op::RemoveOutput(1),
+        Op::SetEntryFullscreen {
+            frame_idx: 2,
+            entry_slot: 0,
+            on: true,
+        },
+        Op::Answer(2),
     ])
     .unwrap();
 }
