@@ -288,6 +288,11 @@ impl Frame {
         self.entries.iter().find(|entry| entry.fullscreen())
     }
 
+    /// Whether a view is asked to be fullscreen.
+    pub(crate) fn requested(&self) -> bool {
+        self.entries.iter().any(LayoutEntry::requested)
+    }
+
     /// Whether any entry shows a surface.
     pub(crate) fn has_views(&self) -> bool {
         self.entries

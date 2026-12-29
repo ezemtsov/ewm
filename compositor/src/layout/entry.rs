@@ -33,6 +33,9 @@ pub struct LayoutEntrySurface {
     /// The view its frame shows fullscreen, marked by `Layout::reconcile_fullscreen`.
     #[serde(default)]
     pub fullscreen: bool,
+    /// Its surface is asked to be fullscreen, marked by `Layout::reconcile_fullscreen`.
+    #[serde(default)]
+    pub requested: bool,
 }
 
 impl LayoutEntry {
@@ -68,6 +71,7 @@ impl LayoutEntry {
                 surface_id,
                 primary: false,
                 fullscreen: false,
+                requested: false,
             }),
         }
     }
@@ -97,6 +101,12 @@ impl LayoutEntry {
         self.surface
             .as_ref()
             .is_some_and(|surface| surface.fullscreen)
+    }
+
+    pub fn requested(&self) -> bool {
+        self.surface
+            .as_ref()
+            .is_some_and(|surface| surface.requested)
     }
 
     pub fn set_fullscreen(&mut self, fullscreen: bool) {

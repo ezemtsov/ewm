@@ -533,16 +533,15 @@ impl Ewm {
         let changed = mem::replace(&mut surface.pending_fullscreen, on) != on;
         if on {
             // One fullscreen per strip frame, the newest request wins, repeated or not.
-            for rival in self
-                .layout
-                .fullscreen_rivals(id, |other| self.pending_fullscreen(other))
-            {
+            for rival in self.layout.fullscreen_rivals(id) {
                 self.set_surface_fullscreen(rival, false);
             }
         }
         if !changed {
             return;
         }
+        // The views carry the request as a mark.
+        self.reconcile_fullscreen();
         self.refresh_primary_assignments();
         if self
             .layout_entry_for_surface(id, LayoutEntry::primary)
@@ -561,14 +560,15 @@ impl Ewm {
             .is_some_and(|surface| surface.pending_fullscreen)
     }
 
-    /// Mark the views of committed fullscreen surfaces, reporting floats that hid or came back.
+    /// Mark the views of committed and requested surfaces, reporting floats that hid or came back.
     pub(crate) fn reconcile_fullscreen(&mut self) {
         let surfaces = &self.surfaces;
         let committed = |id| surfaces.get(&id).is_some_and(|surface| surface.fullscreen);
+        let requested = |id| surfaces.get(&id).is_some_and(|s| s.pending_fullscreen);
         let shown = self
             .layout
             .shown_floats(|monitor| monitor.strip.active_frame_id());
-        self.layout.reconcile_fullscreen(committed);
+        self.layout.reconcile_fullscreen(committed, requested);
         self.report_float_visibility(&shown);
         // A float going fullscreen takes the focus from its frame.
         if let Some((_, entry_id)) = self
@@ -984,14 +984,7 @@ impl Ewm {
     /// Pick each surface's primary entry (largest active-frame slot) and configure its toplevel.
     /// Off-screen frames don't bid, nor does fullscreen the surface no longer asks for.
     pub(crate) fn refresh_primary_assignments(&mut self) {
-        let surfaces = &self.surfaces;
-        let requested = |id| {
-            surfaces
-                .get(&id)
-                .is_some_and(|surface| surface.pending_fullscreen)
-        };
-        self.layout
-            .assign_primaries(&self.sorted_outputs, requested);
+        self.layout.assign_primaries(&self.sorted_outputs);
         self.refresh_mapped_cast_outputs();
         self.configure_primary_entries();
     }
@@ -1042,14 +1035,19 @@ impl Ewm {
     /// Panic unless the layout holds and the surfaces follow it.
     pub fn verify_invariants(&self) {
         self.layout.verify_invariants();
-        let requested = |id| self.pending_fullscreen(id);
         let mut primaries: HashMap<u64, usize> = HashMap::new();
         for location in self.layout.entry_locations() {
             let entry = location.entry;
             let Some(id) = entry.surface_id() else {
                 continue;
             };
-            if location.settles_shown(&requested) {
+            assert_eq!(
+                entry.requested(),
+                self.pending_fullscreen(id),
+                "view {} of surface {id} carries a stale request mark",
+                entry.id
+            );
+            if location.settles_shown() {
                 *primaries.entry(id).or_default() += usize::from(entry.primary());
             } else {
                 assert!(

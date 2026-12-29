@@ -27,7 +27,9 @@ windows as they are and the compositor draws the view over the whole output.
   its first. Parked frames mark none. The marks are what the
   renderer, hit testing, the top-layer deferral and the idle heuristic read, so
   the screen changes once, when the client's buffer of the new size arrives,
-  not when it is asked for.
+  not when it is asked for. Every view of a surface with the bit set carries a
+  second mark, read by the primaries and the rule of one fullscreen per strip
+  frame.
 - A strip frame showing a fullscreen view spans the output in the strip, not
   the working area. A float stays a float: its view covers the output in place,
   above the strip, its own frame hidden under it, and it is pinned to the strip

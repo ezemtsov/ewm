@@ -38,8 +38,8 @@ impl<'a> LayoutEntryLocation<'a> {
     }
 
     /// Whether the entry is on screen once the pending fullscreen requests settle.
-    pub(crate) fn settles_shown(&self, requested: &impl Fn(u64) -> bool) -> bool {
-        self.frame_location().settles_shown(requested)
+    pub(crate) fn settles_shown(&self) -> bool {
+        self.frame_location().settles_shown()
     }
 
     pub(crate) fn frame_location(&self) -> FrameLocation<'a> {
@@ -81,18 +81,12 @@ impl<'a> FrameLocation<'a> {
 
     /// Whether the frame is on screen once the pending fullscreen requests settle: a float
     /// pins to its frame while a view asks for fullscreen and is free otherwise.
-    pub(crate) fn settles_shown(&self, requested: &impl Fn(u64) -> bool) -> bool {
+    pub(crate) fn settles_shown(&self) -> bool {
         if !self.floating {
             return self.shown();
         }
         let strip = &self.monitor.strip;
-        let pinned = self
-            .frame
-            .entries
-            .iter()
-            .filter_map(LayoutEntry::surface_id)
-            .any(requested);
-        !pinned || strip.frame_of_float(self.frame) == strip.active_frame_id()
+        !self.frame.requested() || strip.frame_of_float(self.frame) == strip.active_frame_id()
     }
 
     /// Screen x of the strip slot the frame rides in.
@@ -1033,10 +1027,19 @@ impl Layout {
         self.entry_location(entry_id)?.entry.surface_id()
     }
 
-    /// Mark the views of `committed` surfaces and settle every float on its frame.
-    pub(crate) fn reconcile_fullscreen(&mut self, committed: impl Fn(u64) -> bool) {
+    /// Mark the views of `committed` and `requested` surfaces and settle every float on its frame.
+    pub(crate) fn reconcile_fullscreen(
+        &mut self,
+        committed: impl Fn(u64) -> bool,
+        requested: impl Fn(u64) -> bool,
+    ) {
         for frame in self.all_frames_mut() {
             frame.mark_fullscreen(&committed);
+            for entry in &mut frame.entries {
+                if let Some(surface) = &mut entry.surface {
+                    surface.requested = requested(surface.surface_id);
+                }
+            }
         }
         for monitor in &mut self.monitors {
             monitor.settle_pins();
@@ -1054,39 +1057,32 @@ impl Layout {
         Some((float.surface_id, float.fullscreen_entry()?.id))
     }
 
-    /// Other `requested` surfaces on the strip frames `id` shows on, floats counting for theirs.
-    pub(crate) fn fullscreen_rivals(
-        &self,
-        id: u64,
-        requested: impl Fn(u64) -> bool,
-    ) -> HashSet<u64> {
+    /// Other requested surfaces on the strip frames `id` shows on, floats counting for theirs.
+    pub(crate) fn fullscreen_rivals(&self, id: u64) -> HashSet<u64> {
         let frames: HashSet<u64> = self
             .entry_locations()
             .filter(|location| location.entry.surface_id() == Some(id))
             .filter_map(|location| location.strip_frame())
             .collect();
         self.entry_locations()
+            .filter(|location| location.entry.requested())
             .filter(|location| {
                 location
                     .strip_frame()
                     .is_some_and(|frame| frames.contains(&frame))
             })
             .filter_map(|location| location.entry.surface_id())
-            .filter(|&other| other != id && requested(other))
+            .filter(|&other| other != id)
             .collect()
     }
 
     /// Each monitor's active frame, or every frame when `every_frame`, its floats on screen,
     /// and the surfaces their views show.
-    pub(crate) fn shown_surface_ids(
-        &self,
-        every_frame: bool,
-        requested: impl Fn(u64) -> bool,
-    ) -> HashSet<u64> {
+    pub(crate) fn shown_surface_ids(&self, every_frame: bool) -> HashSet<u64> {
         self.monitors
             .iter()
             .flat_map(Monitor::frame_locations)
-            .filter(|location| every_frame || location.settles_shown(&requested))
+            .filter(|location| every_frame || location.settles_shown())
             .flat_map(|location| location.frame.surface_ids())
             .collect()
     }
@@ -1115,20 +1111,20 @@ impl Layout {
     }
 
     /// Mark one view of each surface primary: its largest among the frames shown once the
-    /// requests settle, a view shown fullscreen counting the output while `requested` of its
-    /// surface, ties broken by `order`.
-    pub(crate) fn assign_primaries(&mut self, order: &[Output], requested: impl Fn(u64) -> bool) {
+    /// requests settle, a view shown fullscreen counting the output while its surface asks for
+    /// it, ties broken by `order`.
+    pub(crate) fn assign_primaries(&mut self, order: &[Output]) {
         let mut best: HashMap<u64, (u64, LayoutEntryId)> = HashMap::new();
         let shown = order
             .iter()
             .filter_map(|output| self.monitor_of(output))
             .flat_map(Monitor::entry_locations)
-            .filter(|location| location.settles_shown(&requested));
+            .filter(LayoutEntryLocation::settles_shown);
         for location in shown {
             let Some(surface_id) = location.entry.surface_id() else {
                 continue;
             };
-            let fullscreen = location.entry.fullscreen() && requested(surface_id);
+            let fullscreen = location.entry.fullscreen() && location.entry.requested();
             let size = entry_size(location.monitor.output(), location.entry, fullscreen);
             let area = size.w as u64 * size.h as u64;
             let entry = best.entry(surface_id).or_insert((area, location.entry.id));

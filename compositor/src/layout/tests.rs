@@ -332,7 +332,7 @@ proptest! {
         }
 
         let outputs = fix.ewm_ref().sorted_outputs.clone();
-        fix.ewm().layout.assign_primaries(&outputs, |_| false);
+        fix.ewm().layout.assign_primaries(&outputs);
 
         let expected = order
             .iter()

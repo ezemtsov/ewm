@@ -1201,14 +1201,9 @@ impl State {
                 .layout
                 .frame_location(frame_id)
                 .into_iter()
-                .flat_map(|location| {
-                    location
-                        .frame
-                        .entries
-                        .iter()
-                        .filter_map(crate::LayoutEntry::surface_id)
-                })
-                .filter(|&id| self.ewm.pending_fullscreen(id))
+                .flat_map(|location| &location.frame.entries)
+                .filter(|entry| entry.requested())
+                .filter_map(crate::LayoutEntry::surface_id)
                 .collect();
             for surface_id in asked {
                 self.set_surface_fullscreen(surface_id, false);
