@@ -1,4 +1,5 @@
-//! Ported from niri's `handlers/compositor.rs`: the subsurface, cursor, DnD icon and lock paths.
+//! Ported from niri's `handlers/compositor.rs`: the dmabuf blocker, subsurface, cursor, DnD icon
+//! and lock paths.
 //! Ported from niri's `window/mod.rs`, `compute_open_floating`.
 
 use std::time::Instant;
@@ -6,15 +7,19 @@ use std::time::Instant;
 use smithay::desktop::Window;
 use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
 use smithay::output::Output;
-use smithay::reexports::wayland_server::Client;
+use smithay::reexports::calloop::Interest;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::reexports::wayland_server::{Client, Resource};
 use smithay::utils::{Logical, Size};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
-    CompositorClientState, CompositorHandler, CompositorState, is_sync_subsurface, with_states,
+    BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
+    add_blocker, add_pre_commit_hook, is_sync_subsurface, with_states,
 };
+use smithay::wayland::dmabuf::get_dmabuf;
 use smithay::wayland::shell::xdg::{SurfaceCachedState, ToplevelSurface};
 use smithay::wayland::shm::{ShmHandler, ShmState};
+use tracing::trace;
 
 use crate::handlers::{PlacementHint, Verdict, XDG_ACTIVATION_TOKEN_TIMEOUT};
 use crate::utils::ensure_min_max_size;
@@ -29,6 +34,43 @@ impl BufferHandler for State {
     }
 }
 
+/// Hold a commit until its dmabuf is readable.
+fn add_default_dmabuf_pre_commit_hook(surface: &WlSurface) {
+    add_pre_commit_hook::<State, _>(surface, move |state, _dh, surface| {
+        let maybe_dmabuf = with_states(surface, |surface_data| {
+            surface_data
+                .cached_state
+                .get::<SurfaceAttributes>()
+                .pending()
+                .buffer
+                .as_ref()
+                .and_then(|assignment| match assignment {
+                    BufferAssignment::NewBuffer(buffer) => get_dmabuf(buffer).cloned().ok(),
+                    _ => None,
+                })
+        });
+        if let Some(dmabuf) = maybe_dmabuf
+            && let Ok((blocker, source)) = dmabuf.generate_blocker(Interest::READ)
+            && let Some(client) = surface.client()
+        {
+            let res = state
+                .ewm
+                .loop_handle
+                .insert_source(source, move |_, _, state| {
+                    let display_handle = state.ewm.display_handle.clone();
+                    state
+                        .client_compositor_state(&client)
+                        .blocker_cleared(state, &display_handle);
+                    Ok(())
+                });
+            if res.is_ok() {
+                add_blocker(surface, blocker);
+                trace!("added default dmabuf blocker");
+            }
+        }
+    });
+}
+
 // Compositor protocol
 impl CompositorHandler for State {
     fn compositor_state(&mut self) -> &mut CompositorState {
@@ -37,6 +79,10 @@ impl CompositorHandler for State {
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
         &client_state(client).compositor
+    }
+
+    fn new_surface(&mut self, surface: &WlSurface) {
+        add_default_dmabuf_pre_commit_hook(surface);
     }
 
     fn new_subsurface(&mut self, surface: &WlSurface, parent: &WlSurface) {
